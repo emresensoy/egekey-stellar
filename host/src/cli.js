@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // egekey: command-line host for the EgeKey hybrid post-quantum Stellar account.
+import { createHash } from 'node:crypto';
 import { Command } from 'commander';
-import { NETWORK } from './config.js';
+import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
+import { ML_DSA_CONTEXT, NETWORK } from './config.js';
 import { openSigner } from './signers.js';
 import {
   contractLink,
@@ -56,6 +58,25 @@ program
       const keys = await signer.publicKeys();
       console.log(`ML-DSA-44 pk (${keys.mlDsa44.length} B): ${short(hex(keys.mlDsa44))}`);
       console.log(`P-256 pk     (${keys.p256.length} B): ${hex(keys.p256)}`);
+    }),
+  );
+
+program
+  .command('kat')
+  .description("check the device's ML-DSA-44 against an independent implementation (fixed test vector)")
+  .action(() =>
+    withSigner(async (signer) => {
+      if (signer.kind !== 'egekey') throw new Error('kat needs a real device: pass --device <port>');
+      const sha = (b) => createHash('sha256').update(b).digest('hex');
+      const ref = ml_dsa44.keygen(new Uint8Array(32).fill(0x07));
+      const msg = new Uint8Array(32).fill(0x42);
+      const sig = ml_dsa44.sign(msg, ref.secretKey, { context: ML_DSA_CONTEXT, extraEntropy: false });
+      const got = await signer.kat({ onNote: (n) => console.log(`  device: ${n}`) });
+      const pkOk = got.pkHash === sha(ref.publicKey);
+      const sigOk = got.sigHash === sha(sig);
+      console.log(`${pkOk ? 'ok  ' : 'FAIL'} public key`);
+      console.log(`${sigOk ? 'ok  ' : 'FAIL'} deterministic signature`);
+      if (!pkOk || !sigOk) process.exitCode = 1;
     }),
   );
 

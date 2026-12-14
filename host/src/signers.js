@@ -130,6 +130,12 @@ export class SerialSigner {
     };
   }
 
+  /** Fixed-vector ML-DSA run on the device: returns sha256(pk) and sha256(sig) as hex. */
+  async kat({ onNote } = {}) {
+    const [pkHash, sigHash] = (await this.command('KAT', { timeoutMs: 30000, onNote })).split(' ');
+    return { pkHash, sigHash };
+  }
+
   async provision({ onNote } = {}) {
     return this.command('PROVISION', { timeoutMs: 65000, onNote });
   }
