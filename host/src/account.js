@@ -1,6 +1,6 @@
 // Stellar side: deploy the EgeKey account contract, move funds, and sign
 // Soroban authorization entries with a hybrid signer.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import {
   Account,
@@ -17,7 +17,7 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
-import { NETWORK, WASM_PATH, readState, writeState } from './config.js';
+import { NETWORK, PUBLISHED_WASM_HASH, WASM_PATH, readState, writeState } from './config.js';
 
 const FEE_PAYER_STATE = 'fee-payer.json';
 const ACCOUNT_STATE = 'account.json';
@@ -83,11 +83,18 @@ async function invoke(feePayer, op) {
   return submit(rpc.assembleTransaction(tx, sim).build(), feePayer);
 }
 
-/** Upload the wasm (if needed) and deploy a new account controlled by `signer`. */
+/**
+ * Deploy a new account controlled by `signer`. Uploads the local wasm build
+ * when there is one, otherwise uses the copy already published on testnet.
+ */
 export async function deployAccount(feePayer, signer) {
-  const wasm = readFileSync(WASM_PATH);
-  const wasmHash = hash(wasm);
-  const upload = await invoke(feePayer, Operation.uploadContractWasm({ wasm }));
+  let wasmHash = Buffer.from(PUBLISHED_WASM_HASH, 'hex');
+  let uploadTx = null;
+  if (existsSync(WASM_PATH)) {
+    const wasm = readFileSync(WASM_PATH);
+    wasmHash = Buffer.from(hash(wasm));
+    uploadTx = (await invoke(feePayer, Operation.uploadContractWasm({ wasm }))).hash;
+  }
   const keys = await signer.publicKeys();
   const deploy = await invoke(
     feePayer,
@@ -98,13 +105,12 @@ export async function deployAccount(feePayer, signer) {
       constructorArgs: [signersScVal(keys)],
     }),
   );
-  const contractId = Address.fromScVal(deploy.result).toString();
   const state = {
-    contractId,
+    contractId: Address.fromScVal(deploy.result).toString(),
     wasmHash: wasmHash.toString('hex'),
     device: signer.kind,
     p256: Buffer.from(keys.p256).toString('hex'),
-    uploadTx: upload.hash,
+    uploadTx,
     deployTx: deploy.hash,
   };
   writeState(ACCOUNT_STATE, state);

@@ -100,11 +100,30 @@ program
       const feePayer = await loadFeePayer();
       console.log(`fee payer ${feePayer.publicKey()}`);
       const state = await deployAccount(feePayer, signer);
-      console.log(`wasm upload ${txLink(state.uploadTx)}`);
+      console.log(state.uploadTx ? `wasm upload ${txLink(state.uploadTx)}` : `wasm        ${state.wasmHash} (published copy)`);
       console.log(`deploy      ${txLink(state.deployTx)}`);
       console.log(`account     ${state.contractId}\n            ${contractLink(state.contractId)}`);
       const fund = await fundAccount(feePayer, state.contractId, opts.fund);
       console.log(`funded ${opts.fund} XLM ${txLink(fund.hash)}`);
+    }),
+  );
+
+program
+  .command('demo')
+  .description('end-to-end run: deploy an account, fund it, send XLM back with a hybrid signature')
+  .action(() =>
+    withSigner(async (signer) => {
+      const feePayer = await loadFeePayer();
+      console.log(`signer    ${signer.kind}`);
+      console.log(`fee payer ${feePayer.publicKey()} (pays fees only, cannot move the account's funds)`);
+      const state = await deployAccount(feePayer, signer);
+      console.log(`account   ${state.contractId}`);
+      console.log(`  deploy  ${txLink(state.deployTx)}`);
+      const fund = await fundAccount(feePayer, state.contractId, '10');
+      console.log(`  funded 10 XLM ${txLink(fund.hash)}`);
+      const res = await sendXlm(feePayer, signer, state.contractId, feePayer.publicKey(), '2.5', hooks(signer));
+      console.log(`  sent 2.5 XLM with ML-DSA-44 + P-256 auth ${txLink(res.hash)}`);
+      console.log(`balance   ${await xlmBalance(state.contractId)} XLM`);
     }),
   );
 

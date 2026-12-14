@@ -8,6 +8,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(here, '..', '..');
 export const WASM_PATH = join(REPO_ROOT, 'target', 'wasm32v1-none', 'release', 'egekey_account.wasm');
 
+/** Hash of the egekey-account wasm already uploaded to testnet; used when no local build exists. */
+export const PUBLISHED_WASM_HASH = '25f3b01a652f450aa01caf260d7fe430ae264a5a26129fd9ce7bacdbb8572e08';
+
 export const NETWORK = {
   rpcUrl: process.env.EGEKEY_RPC_URL ?? 'https://soroban-testnet.stellar.org',
   passphrase: process.env.EGEKEY_NETWORK_PASSPHRASE ?? Networks.TESTNET,
