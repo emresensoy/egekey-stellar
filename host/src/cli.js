@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+// egekey: command-line host for the EgeKey hybrid post-quantum Stellar account.
+import { Command } from 'commander';
+import { NETWORK } from './config.js';
+import { openSigner } from './signers.js';
+import {
+  contractLink,
+  deployAccount,
+  fundAccount,
+  loadAccountState,
+  loadFeePayer,
+  rotateSigners,
+  sendXlm,
+  txLink,
+  view,
+  xlmBalance,
+} from './account.js';
+
+const program = new Command()
+  .name('egekey')
+  .description('Hybrid ML-DSA-44 + P-256 hardware wallet for Stellar smart accounts')
+  .option('-d, --device <port>', 'serial port of the EgeKey (e.g. /dev/ttyACM0, COM5), or "sim"', process.env.EGEKEY_DEVICE ?? 'sim');
+
+const hex = (b) => Buffer.from(b).toString('hex');
+const short = (h) => `${h.slice(0, 16)}…${h.slice(-8)}`;
+
+async function withSigner(fn) {
+  const signer = await openSigner(program.opts().device);
+  try {
+    return await fn(signer);
+  } finally {
+    await signer.close();
+  }
+}
+
+function requireAccount() {
+  const state = loadAccountState();
+  if (!state) throw new Error('no account yet: run `egekey init` first');
+  return state;
+}
+
+const hooks = (signer) => ({
+  onPayload: (payload) => {
+    console.log(`auth payload ${hex(payload)}`);
+    if (signer.kind === 'egekey') console.log('Press the button on the EgeKey to sign (LED is blinking)…');
+  },
+  onNote: (note) => console.log(`  device: ${note}`),
+});
+
+program
+  .command('device')
+  .description('show device info and public keys')
+  .action(() =>
+    withSigner(async (signer) => {
+      console.log(await signer.info());
+      const keys = await signer.publicKeys();
+      console.log(`ML-DSA-44 pk (${keys.mlDsa44.length} B): ${short(hex(keys.mlDsa44))}`);
+      console.log(`P-256 pk     (${keys.p256.length} B): ${hex(keys.p256)}`);
+    }),
+  );
+
+program
+  .command('provision')
+  .description('create the device keys inside the SE050 (EgeKey only, once)')
+  .action(() =>
+    withSigner(async (signer) => {
+      if (signer.kind !== 'egekey') throw new Error('provision needs a real device: pass --device <port>');
+      console.log('Press the button on the EgeKey to confirm provisioning…');
+      console.log(await signer.provision({ onNote: (n) => console.log(`  device: ${n}`) }));
+    }),
+  );
+
+program
+  .command('init')
+  .description('create a fee payer, deploy an account for this device and fund it')
+  .option('--fund <xlm>', 'testnet XLM to move into the new account', '100')
+  .action((opts) =>
+    withSigner(async (signer) => {
+      const feePayer = await loadFeePayer();
+      console.log(`fee payer ${feePayer.publicKey()}`);
+      const state = await deployAccount(feePayer, signer);
+      console.log(`wasm upload ${txLink(state.uploadTx)}`);
+      console.log(`deploy      ${txLink(state.deployTx)}`);
+      console.log(`account     ${state.contractId}\n            ${contractLink(state.contractId)}`);
+      const fund = await fundAccount(feePayer, state.contractId, opts.fund);
+      console.log(`funded ${opts.fund} XLM ${txLink(fund.hash)}`);
+    }),
+  );
+
+program
+  .command('status')
+  .description('show the account, its keys on chain and its balance')
+  .action(async () => {
+    const state = requireAccount();
+    const signers = await view(state.contractId, 'signers');
+    console.log(`network  ${NETWORK.passphrase}`);
+    console.log(`account  ${state.contractId}`);
+    console.log(`device   ${state.device}`);
+    console.log(`p256     ${hex(signers.p256)}`);
+    console.log(`ml-dsa   ${short(hex(signers.ml_dsa_44))}`);
+    console.log(`balance  ${await xlmBalance(state.contractId)} XLM`);
+  });
+
+program
+  .command('send')
+  .description('send XLM from the account; the device signs the authorization')
+  .requiredOption('--to <address>', 'destination G... or C... address')
+  .requiredOption('--amount <xlm>', 'amount in XLM')
+  .action((opts) =>
+    withSigner(async (signer) => {
+      const state = requireAccount();
+      const feePayer = await loadFeePayer();
+      console.log(`send ${opts.amount} XLM: ${state.contractId} -> ${opts.to}`);
+      const res = await sendXlm(feePayer, signer, state.contractId, opts.to, opts.amount, hooks(signer));
+      console.log(`done ${txLink(res.hash)}`);
+    }),
+  );
+
+program
+  .command('rotate')
+  .description('move the account to the keys of another device (current device signs)')
+  .requiredOption('--new-device <port>', 'serial port of the new EgeKey, or "sim"')
+  .action((opts) =>
+    withSigner(async (signer) => {
+      const state = requireAccount();
+      const feePayer = await loadFeePayer();
+      const next = await openSigner(opts.newDevice);
+      try {
+        const keys = await next.publicKeys();
+        const res = await rotateSigners(feePayer, signer, state.contractId, keys, hooks(signer));
+        console.log(`rotated ${txLink(res.hash)}`);
+      } finally {
+        await next.close();
+      }
+    }),
+  );
+
+program.parseAsync().catch((err) => {
+  console.error(`error: ${err.message}`);
+  process.exit(1);
+});

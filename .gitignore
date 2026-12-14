@@ -1,0 +1,8 @@
+target/
+node_modules/
+.pio/
+.env
+*.secret
+.stellar/
+test_snapshots/
+.egekey/

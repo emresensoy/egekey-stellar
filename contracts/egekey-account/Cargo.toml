@@ -1,0 +1,17 @@
+[package]
+name = "egekey-account"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+ml-dsa = "0.1.3"
+p256 = { version = "0.13.2", features = ["ecdsa"] }
