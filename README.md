@@ -211,3 +211,8 @@ transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375
 - [`mldsa-native`](https://github.com/pq-code-package/mldsa-native) v2.1.0 (Apache-2.0 / ISC / MIT), vendored in `firmware/lib/mldsa_native`.
 - NXP [Plug & Trust nano package](https://github.com/NXPPlugNTrust/nano-package) (Apache-2.0), vendored in `firmware/lib/se05x_nano`. The ESP32-S3 port in `port/` is new.
 - [`@stellar/stellar-sdk`](https://github.com/stellar/js-stellar-sdk), [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum), [`@noble/curves`](https://github.com/paulmillr/noble-curves).
+
+## License
+
+[Apache-2.0](LICENSE), including the EgeKey schematic in `hardware/`.
+Vendored libraries keep their own licenses (see above).
