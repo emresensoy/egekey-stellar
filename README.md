@@ -200,6 +200,7 @@ button-approved on the device:
 | 1 XLM transfer, hybrid signature from the board (firmware 0.5.0, 184 ms on device) | [8b9e63fb…](https://stellar.expert/explorer/testnet/tx/8b9e63fb5f4c7a24375ed35d091b9fb99e2fc162b40f40b506001297fc74da84) |
 | 1 XLM transfer; the board decoded the preimage and showed `send 1.0000000 XLM` and the destination before the press (firmware 0.6.0) | [f8cc46f6…](https://stellar.expert/explorer/testnet/tx/f8cc46f6b66bce0082efeec4d0409c81c5e5518ccdb2f37022af7e182cdb5da2) |
 | 1 XLM transfer with the SE050 in an encrypted ECKey session (firmware 0.7.0, 475 ms on device) | [5e662905…](https://stellar.expert/explorer/testnet/tx/5e6629053ed49858bc2666059577636ee57154ec7498085c7baf48ee585eebb0) |
+| From the web page over WebSerial: account `CCBWZVNGMGNFTL6SBJ7WJKCVPP2T656GUIPFPM4PN5HTVMF5R54YQYM2` with the board's keys, then three transfers signed on the board (1, 2 and 1 XLM) | [deploy](https://stellar.expert/explorer/testnet/tx/382918c2db6918d80535e7fb9d2f39a84b9e795fa5748684ad44cd11259fe11c) · [0a7eccb5…](https://stellar.expert/explorer/testnet/tx/0a7eccb52307b5042c336247c570bcb216161463050e4600d3dfacc03a0eec82) · [19251566…](https://stellar.expert/explorer/testnet/tx/192515663a8adeaf5f9c41e1e46c22ab1583e42a5acac7252aaf68e8f111b0c3) · [f33d775f…](https://stellar.expert/explorer/testnet/tx/f33d775fe049a361853ef4e4dd4dbca48fad714e2533408b9bdd9dbeac3f6adc) |
 
 The transactions in the first table were signed by the **software simulator**. An earlier,
 P-256-only version of the contract is also on testnet (upload
@@ -219,7 +220,7 @@ transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375
 | Board-signed testnet transactions | Done (EserLink) |
 | Firmware on the EgeKey board | Builds; not yet run on that board |
 | Web page at <https://eserchain.org/egekey/>: simulator end-to-end on testnet (tested in headless Chromium) | Done |
-| Web page with the board over WebSerial | Built; not yet tried with the board |
+| Web page with the board over WebSerial | Done (2026-12-15, Chrome on Windows, EserLink board) |
 
 ## Security notes and limitations
 
