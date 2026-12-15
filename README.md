@@ -207,6 +207,20 @@ P-256-only version of the contract is also on testnet (upload
 [a785ecf7…](https://stellar.expert/explorer/testnet/tx/a785ecf708a0e29344764afb5b320c693b1c03c1f16d701bd303cddf387e5c39),
 transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375da21ee103a75a8a7f7088e65b12e8604ebfec1cdce81b65516)).
 
+### Checking it yourself
+
+- **The code on chain is the code in this repo.** `stellar contract build` from
+  a fresh clone gives a wasm with SHA-256
+  `98bf55f9fb0f78607271e34cee6c942447fe5e77b31585f869bd06ca7b61586c`, the hash
+  uploaded in the first row above and used by every account in these tables.
+- **The board's transfers carry an ML-DSA signature.** On a transfer's
+  stellar.expert page, open the operation (») and find the account's
+  `__check_auth(…, {"classic": …, "ml_dsa_44": …})`. The web page logs the same
+  facts after each transfer, read back from the ledger.
+- **The board's keys are the account's keys.** The `signers` view of
+  `CDLK4V7U…` and `CCBWZVNG…` returns the P-256 key `0499929b…` and the ML-DSA
+  key `f1197337…` that the board reported (`node src/cli.js -d … device`).
+
 ## Status: what is done and what is not
 
 | Item | Status |
@@ -242,6 +256,17 @@ transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375
 - **Hedged ML-DSA signing** uses the ESP32-S3 hardware RNG. The ECDSA nonce is
   generated inside the SE050.
 - **Testnet only**, and nothing here is audited.
+
+## Built during the hackathon
+
+All code in this repository was written during the submission period; the
+first commit is from 2026-12-14 20:18 UTC. Two things existed before it:
+
+- The hardware: the **EgeKey board** design (`hardware/EGEKEY_BT.kicad_sch`,
+  committed unchanged) and the **EserLink** board, both made before the
+  hackathon for other projects. The hackathon work is the firmware that turns
+  them into a Stellar signer.
+- The third-party libraries listed below.
 
 ## Third-party code
 
