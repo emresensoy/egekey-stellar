@@ -59,7 +59,7 @@ account is already hybrid, and moving to a new device is one `rotate` call.
 | Smart account | [`contracts/egekey-account`](contracts/egekey-account/src/lib.rs) | Soroban custom account: hybrid `__check_auth`, `rotate`, `signers` |
 | Host CLI | [`host`](host/src) | Deploys and funds the account, signs auth entries with the device, submits. Includes a **software simulator** of the device |
 | Firmware | [`firmware`](firmware/src) | ESP32-S3 + SE050 signer, PlatformIO / Arduino-ESP32 |
-| Hardware | [`hardware/EGEKEY_BT.kicad_sch`](hardware/EGEKEY_BT.kicad_sch) | EgeKey schematic: ESP32-S3-MINI-1-N8, SE050E2, USB-C, one button, one LED. The firmware also runs on the EserLink board (ESP32-S3-WROOM-1, SE050C1, USER button, WS2812B, ST7735 display) |
+| Hardware | [`hardware/EGEKEY_BT.kicad_sch`](hardware/EGEKEY_BT.kicad_sch) | EgeKey schematic: ESP32-S3-MINI-1-N8, SE050E2, USB-C, one button, one LED (all rights reserved, not Apache-2.0). The firmware also runs on the EserLink board (ESP32-S3-WROOM-1, SE050C1, USER button, WS2812B, ST7735 display) |
 | Device protocol | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | USB line protocol and key derivation |
 
 ## How to run
@@ -214,5 +214,9 @@ transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375
 
 ## License
 
-[Apache-2.0](LICENSE), including the EgeKey schematic in `hardware/`.
-Vendored libraries keep their own licenses (see above).
+The software (contract, host, firmware, tools, docs) is under
+[Apache-2.0](LICENSE). Vendored libraries keep their own licenses (see above).
+
+The EgeKey schematic in `hardware/` is **not** covered by Apache-2.0: all
+rights reserved, published only so the firmware's pin map can be checked
+(see [`hardware/LICENSE`](hardware/LICENSE)).

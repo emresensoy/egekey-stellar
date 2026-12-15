@@ -1,0 +1,9 @@
+Copyright (c) 2026 Emre Şensoy. All rights reserved.
+
+The files in this directory (the EgeKey schematic) are NOT licensed under
+the Apache License 2.0 that covers the rest of this repository.
+
+They are published for reference only, so readers can check the firmware's
+pin assignments. No license is granted to copy, modify, manufacture or
+distribute them, or products made from them, without written permission
+from the copyright holder.
