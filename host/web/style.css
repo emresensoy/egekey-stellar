@@ -14,6 +14,11 @@
   box-sizing: border-box;
 }
 
+/* Rules such as .row { display: flex } would otherwise show hidden elements. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -260,6 +265,11 @@ ol#log {
 
 ol#log li {
   margin: 4px 0;
+}
+
+ol#log .proof {
+  border-left: 3px solid var(--accent);
+  padding-left: 8px;
 }
 
 ol#log .err {

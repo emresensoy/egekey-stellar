@@ -3,7 +3,7 @@
 import './polyfill.js';
 import { Keypair } from '@stellar/stellar-sdk';
 import { SimSigner, hex } from '../src/core/signers.js';
-import { TESTNET, createStellar } from '../src/core/stellar.js';
+import { TESTNET, createStellar, hybridAuthIn } from '../src/core/stellar.js';
 import { loadScreen } from '../src/core/screen.js';
 import { openWebSerial, webSerialSupported } from './webserial.js';
 
@@ -252,7 +252,24 @@ async function send(event) {
     onNote: (note) => log(`device: ${escapeHtml(note)}`),
   });
   log(`done: hybrid-signed transfer ${txA(res.hash)}`);
+  logOnChainAuth(res);
   await showAccount();
+}
+
+// Read the signature back from the confirmed transaction: proof that the
+// ledger accepted the ML-DSA-44 signature, and where to find it on the explorer.
+function logOnChainAuth(res) {
+  const id = account().contractId;
+  const auth = hybridAuthIn(res.envelope, id);
+  if (!auth) return;
+  log(
+    `on chain, ledger ${res.ledger}: the account contract's <code>__check_auth</code> verified ` +
+      `<b>ML-DSA-44</b> (${auth.mlDsa44Bytes} B) + <b>${escapeHtml(auth.classicCurve)}</b> (${auth.classicBytes} B); ` +
+      `the transaction is ${auth.txBytes.toLocaleString('en')} B. ` +
+      `To see it on ${txA(res.hash, 'stellar.expert')}, open the operation (») and find ` +
+      `<code>${id.slice(0, 4)}…${id.slice(-4)} __check_auth(…, {"classic": …, "ml_dsa_44": …})</code>.`,
+    'proof',
+  );
 }
 
 function updateButtons() {

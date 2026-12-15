@@ -26,6 +26,28 @@ export const TESTNET = {
   explorer: 'https://stellar.expert/explorer/testnet',
 };
 
+/**
+ * The hybrid signature an account's __check_auth received in a transaction
+ * envelope (as read back from the ledger), or null if the account did not
+ * authorize anything in it.
+ */
+export function hybridAuthIn(envelope, accountId) {
+  for (const op of envelope.v1?.tx.operations ?? []) {
+    for (const entry of op.body.invokeHostFunctionOp?.auth ?? []) {
+      const cred = entry.credentials.address ?? entry.credentials.addressV2;
+      if (!cred || Address.fromScAddress(cred.address).toString() !== accountId) continue;
+      const sig = scValToNative(cred.signature);
+      return {
+        mlDsa44Bytes: sig.ml_dsa_44.length,
+        classicCurve: sig.classic[0],
+        classicBytes: sig.classic[1].length,
+        txBytes: envelope.toXDR().length,
+      };
+    }
+  }
+  return null;
+}
+
 /** Hash of the egekey-account wasm uploaded to testnet (target/wasm32v1-none/release/egekey_account.wasm). */
 export const PUBLISHED_WASM_HASH = '98bf55f9fb0f78607271e34cee6c942447fe5e77b31585f869bd06ca7b61586c';
 
@@ -86,7 +108,7 @@ export function createStellar(network = TESTNET) {
     }
     const res = await server.pollTransaction(sent.hash, { attempts: 30 });
     if (res.status !== 'SUCCESS') throw new Error(`transaction ${sent.hash} ended with ${res.status}`);
-    return { hash: sent.hash, result: res.returnValue };
+    return { hash: sent.hash, result: res.returnValue, ledger: res.ledger, envelope: res.envelopeXdr };
   }
 
   /** Simulate, assemble and submit one host-function operation. */
