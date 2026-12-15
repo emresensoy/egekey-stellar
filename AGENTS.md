@@ -16,6 +16,8 @@ prints a stellar.expert link for each transaction.
 - `contracts/egekey-account`: Soroban custom account (Rust, soroban-sdk 30). Its
   `__check_auth` verifies ML-DSA-44 (context `egekey/stellar/v1`) and ECDSA
   (secp256r1 verify, or secp256k1 key recovery) over the 32-byte auth payload.
+  The host sends the device the auth preimage, not the payload; the device
+  hashes it and decodes it for the screen (`firmware/src/auth_preimage.c`).
 - `host`: Node CLI (`src/cli.js`). `src/signers.js` holds `SimSigner` (keys in
   `.egekey/sim-device.json`) and `SerialSigner` (USB or `tcp://` bridge, see
   `docs/PROTOCOL.md`). `src/account.js` holds the Stellar operations.

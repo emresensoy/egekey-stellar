@@ -18,6 +18,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import { NETWORK, PUBLISHED_WASM_HASH, WASM_PATH, readState, writeState } from './config.js';
+import { authPayload } from './signers.js';
 
 const FEE_PAYER_STATE = 'fee-payer.json';
 const ACCOUNT_STATE = 'account.json';
@@ -193,9 +194,13 @@ export async function invokeAsAccount(feePayer, signer, accountId, op, { onPaylo
     }
     const signed = await authorizeEntry(
       entry,
-      async (_preimage, payload) => {
+      async (preimage, payload) => {
+        // The signer gets the preimage so the device can decode and show it;
+        // it signs SHA-256 of these bytes, which is the payload checked here.
+        const xdrBytes = preimage.toXDR();
+        if (!Buffer.from(authPayload(xdrBytes)).equals(Buffer.from(payload))) throw new Error('auth preimage does not hash to the payload');
         onPayload?.(payload, entry);
-        return { signatureScVal: hybridSignatureScVal(await signer.sign(payload, { onNote })) };
+        return { signatureScVal: hybridSignatureScVal(await signer.sign(xdrBytes, { onNote })) };
       },
       sequence + AUTH_VALIDITY_LEDGERS,
       NETWORK.passphrase,

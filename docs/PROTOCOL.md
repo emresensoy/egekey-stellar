@@ -19,7 +19,7 @@ previous one has arrived.
 |---|---|---|---|
 | `INFO` | `{"fw":"0.5.0","board":"eserlink","alg":"ml-dsa-44+p256","provisioned":true,"se050":"ok","button":"released"}` | no | `alg` names the ECDSA curve: `p256` (default build) or `secp256k1` (`-DWALLET_SECP256K1`) |
 | `PUBKEY` | `<ml-dsa-44 public key, 1312 B hex> <ECDSA public key, 65 B hex>` | no | ECDSA key is SEC-1 uncompressed (`04‖X‖Y`) |
-| `SIGN <payload>` | `<ml-dsa-44 signature, 2420 B hex> <ECDSA r‖s, 64 B hex>` | yes | `payload` is the 32-byte Soroban auth payload in hex |
+| `SIGN <preimage>` | `<ml-dsa-44 signature, 2420 B hex> <ECDSA r‖s, 64 B hex>` | yes | `preimage` is the `HashIdPreimage` XDR of the auth entry in hex, 33 to 4096 bytes. The device signs its SHA-256 |
 | `PROVISION` | `provisioned` | yes | Once. `ERR already provisioned` afterwards |
 | `KAT` | `<sha256(pk) hex> <sha256(sig) hex>` | no | Fixed test vector, see below |
 | `BOOTLOADER` | `rebooting into download mode` | no | Reboots into the ROM serial downloader, for flashing without the BOOT button |
@@ -28,7 +28,7 @@ previous one has arrived.
 
 When a command needs a touch, the device sends
 `# touch to approve, hold to reject`, blinks the LED and, on boards with a
-display, shows the request (for `SIGN`, the payload in hex) with a countdown.
+display, shows the request with a countdown (see "What the device shows").
 
 - A short press approves.
 - Holding the button for 1.5 s rejects: `ERR rejected on device`.
@@ -37,7 +37,8 @@ display, shows the request (for `SIGN`, the payload in hex) with a countdown.
 
 ## Signatures
 
-For `SIGN`, both signatures cover the same 32-byte payload:
+For `SIGN`, the device computes the 32-byte payload as SHA-256 of the
+preimage, the same hash Soroban checks, and both signatures cover it:
 
 - **ML-DSA-44**: FIPS 204 `ML-DSA.Sign` (pure, hedged) with the payload as the
   message and context `egekey/stellar/v1`.
@@ -46,8 +47,30 @@ For `SIGN`, both signatures cover the same 32-byte payload:
   secp256k1 the contract recovers the public key, so the host appends the
   recovery id (it tries both and keeps the one that gives the device's key).
 
-The payload is already a SHA-256 hash: Soroban computes it over the
-`HashIdPreimage` of the authorization entry.
+The host never sends the hash itself. To get a signature over some payload
+it must send bytes that hash to it, and the device decodes those bytes before
+asking for the touch.
+
+## What the device shows
+
+`firmware/src/auth_preimage.c` decodes the preimage
+(`ENVELOPE_TYPE_SOROBAN_AUTHORIZATION` and `..._WITH_ADDRESS`, protocol 30
+XDR). It refuses anything with trailing bytes, unknown union arms, bad padding
+or symbols outside `[a-zA-Z0-9_]`. The screen (21 columns, lines in red are
+warnings) shows:
+
+| Request | Lines |
+|---|---|
+| any | network: `Stellar testnet`; `Stellar MAINNET` and `unknown network` in red |
+| `transfer(from, to, i128)` on the network's native XLM contract | `send 1.0000000 XLM`, the full `to` address, `from` shortened |
+| `transfer` on another token | the amount in raw units, the token contract shortened, `to`, `from` |
+| any other contract call | function name and full contract address; argument count in red |
+| contract deployment | `deploy a contract` in red |
+| sub-invocations | `+N nested calls` in red: they are authorized too, but not shown |
+| preimage that does not decode | `cannot decode request` / `blind signature` in red and the payload in hex |
+
+For a transfer the device also sends a note such as
+`# transfer 1.0000000 XLM to G...`.
 
 ## Keys
 

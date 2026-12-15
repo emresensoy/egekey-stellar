@@ -17,3 +17,7 @@ gcc -O2 -Wall -Wextra -Wno-deprecated-declarations \
 "$out/native_test" "$out/kat.txt"
 node "$here/crosscheck.mjs" "$out/kat.txt" "$fw/../host"
 node "$fw/tools/ecdh_points.mjs" --check
+
+gcc -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -I"$fw/src" "$here/auth_test.c" "$fw/src/auth_preimage.c" -lcrypto -o "$out/auth_test"
+node "$here/auth_check.mjs" "$out/auth_test" "$fw/../host"

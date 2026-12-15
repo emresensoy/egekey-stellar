@@ -40,8 +40,8 @@ account is already hybrid, and moving to a new device is one `rotate` call.
 
 ```
  ┌──────────── EgeKey (USB) ────────────┐        ┌────────── host (egekey CLI) ──────────┐
- │ ESP32-S3                              │  USB   │ build tx → simulate → auth payload    │
- │  ML-DSA-44 sign (mldsa-native)        │◄──────►│ SIGN <payload>                        │
+ │ ESP32-S3                              │  USB   │ build tx → simulate → auth preimage   │
+ │  ML-DSA-44 sign (mldsa-native)        │◄──────►│ SIGN <preimage>                       │
  │  seed = SHA-256(ECDH(SE050 key, Q))   │  CDC   │ attach HybridSignature, submit        │
  │ SE050 (I2C)                           │        └──────────────────┬────────────────────┘
  │  ECDSA key (P-256 or secp256k1)       │                           │ Soroban RPC
@@ -160,20 +160,19 @@ other apps' data.
 
 ### Signed by the board
 
-EserLink board (ESP32-S3 + SE050C1, firmware 0.5.0), reached over the network
-bridge, button-approved on the device:
+EserLink board (ESP32-S3 + SE050C1), reached over the network bridge,
+button-approved on the device:
 
 | What | Link |
 |---|---|
 | Account `CDLK4V7UM252BJNVGPBV3S43LZ36MFMDK2HHVSEEYIFN77GNJRNUSBFX` (ML-DSA-44 + secp256r1 keys from the board) | [contract](https://stellar.expert/explorer/testnet/contract/CDLK4V7UM252BJNVGPBV3S43LZ36MFMDK2HHVSEEYIFN77GNJRNUSBFX) · [deploy](https://stellar.expert/explorer/testnet/tx/eba276f0eb0e63c8827ca616424d66e896352e1006be7c030da8bfe83c3436e7) · [fund](https://stellar.expert/explorer/testnet/tx/c1f200beca837f4082d4560c6a285211642bebc5bf30300d8c9e632aad573a1d) |
-| 1 XLM transfer, hybrid signature from the board (184 ms on device) | [8b9e63fb…](https://stellar.expert/explorer/testnet/tx/8b9e63fb5f4c7a24375ed35d091b9fb99e2fc162b40f40b506001297fc74da84) |
+| 1 XLM transfer, hybrid signature from the board (firmware 0.5.0, 184 ms on device) | [8b9e63fb…](https://stellar.expert/explorer/testnet/tx/8b9e63fb5f4c7a24375ed35d091b9fb99e2fc162b40f40b506001297fc74da84) |
+| 1 XLM transfer; the board decoded the preimage and showed `send 1.0000000 XLM` and the destination before the press (firmware 0.6.0) | [f8cc46f6…](https://stellar.expert/explorer/testnet/tx/f8cc46f6b66bce0082efeec4d0409c81c5e5518ccdb2f37022af7e182cdb5da2) |
 
 The transactions in the first table were signed by the **software simulator**. An earlier,
 P-256-only version of the contract is also on testnet (upload
 [a785ecf7…](https://stellar.expert/explorer/testnet/tx/a785ecf708a0e29344764afb5b320c693b1c03c1f16d701bd303cddf387e5c39),
 transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375da21ee103a75a8a7f7088e65b12e8604ebfec1cdce81b65516)).
-Transactions signed by the EgeKey board will be added here after hardware
-bring-up.
 
 ## Status: what is done and what is not
 
@@ -183,16 +182,19 @@ bring-up.
 | Host CLI with simulator, end-to-end on testnet | Done |
 | Firmware: builds for both boards; ML-DSA port and DER→low-S checked on the PC against independent implementations | Done |
 | Firmware on the EserLink board: SE050 key generation, ECDH seed, display, button, on-device ML-DSA KAT | Done (2026-12-15, over the network bridge) |
+| On-device decoding of the auth preimage (network, amount, destination) | Done; checked against the SDK and fuzzed under ASan |
 | Board-signed testnet transactions | Done (EserLink) |
 | Firmware on the EgeKey board | Builds; not yet run on that board |
 | Web UI (WebSerial) | Not started |
 
 ## Security notes and limitations
 
-- **The device cannot yet show what a payload means.** The EgeKey board has no
-  display. The EserLink display shows the 32-byte auth payload, which you can
-  compare with the one the host prints, but not the destination or the amount:
-  that needs the device to parse and hash the authorization preimage itself.
+- **What you see depends on the board.** The EserLink board hashes the auth
+  preimage itself and shows the network, the amount and the full destination
+  of a transfer, so a compromised host cannot pass off a different payment.
+  For other contract calls it shows only the function and the contract (the
+  arguments and nested calls are flagged in red, not shown). The EgeKey board
+  has no display: there the button press is a blind approval.
 - **The I2C bus between the ESP32-S3 and the SE050 is not encrypted yet.** The
   SE050 supports PlatformSCP03, but it is not enabled. Until it is, someone
   with physical access and a probe on the bus could capture the derived

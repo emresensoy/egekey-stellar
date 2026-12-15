@@ -4,7 +4,9 @@
 // Line protocol over USB-CDC (see docs/PROTOCOL.md):
 //   INFO               -> OK {"fw":...,"alg":"ml-dsa-44+<curve>","provisioned":...}
 //   PUBKEY             -> OK <ml-dsa-44 pk hex> <ecdsa pk hex>
-//   SIGN <32-byte hex> -> (touch) OK <ml-dsa-44 sig hex> <ecdsa r||s hex>
+//   SIGN <preimage hex> -> (touch) OK <ml-dsa-44 sig hex> <ecdsa r||s hex>
+//                         signs SHA-256(preimage), the Soroban auth payload, after
+//                         showing what the preimage authorizes
 //   PROVISION          -> (touch) OK provisioned
 //   KAT                -> OK <sha256(pk) hex> <sha256(sig) hex>   (fixed test vector)
 //   BOOTLOADER         -> OK, then reboot into the ROM serial downloader (for remote flashing)
@@ -16,6 +18,7 @@
 #include <psa/crypto.h>
 #include <soc/rtc_cntl_reg.h>
 
+#include "auth_preimage.h"
 #include "board.h"
 #include "display.h"
 #include "pq_sign.h"
@@ -24,7 +27,7 @@
 // ML-DSA-44 signing needs more stack than the default 8 KB loop task.
 SET_LOOP_TASK_STACK_SIZE(64 * 1024);
 
-static const char FW_VERSION[] = "0.5.0";
+static const char FW_VERSION[] = "0.6.0";
 static const uint8_t ML_DSA_CONTEXT[] = "egekey/stellar/v1";
 static const size_t ML_DSA_CONTEXT_LEN = sizeof(ML_DSA_CONTEXT) - 1;
 
@@ -35,6 +38,11 @@ static uint8_t s_pk[PQ_PK_BYTES];
 static bool s_pk_ready = false;
 static uint8_t s_sk[PQ_SK_BYTES];
 static uint8_t s_sig[PQ_SIG_BYTES];
+
+// Largest HashIdPreimage SIGN accepts; a plain transfer is about 230 bytes.
+static const size_t MAX_PREIMAGE = 4096;
+static uint8_t s_preimage[MAX_PREIMAGE];
+static auth_networks_t s_networks;
 
 static void reply_hex(const uint8_t *data, size_t len)
 {
@@ -57,20 +65,35 @@ static void reply_err(const char *reason)
     Serial.printf("ERR %s\n", reason);
 }
 
-static bool parse_hex(const char *s, uint8_t *out, size_t len)
+static int hex_digit(char c)
 {
-    if (strlen(s) != len * 2) {
-        return false;
+    if (c >= '0' && c <= '9') {
+        return c - '0';
     }
-    for (size_t i = 0; i < len; i++) {
-        char pair[3] = {s[2 * i], s[2 * i + 1], 0};
-        char *end = nullptr;
-        out[i] = (uint8_t)strtoul(pair, &end, 16);
-        if (end != pair + 2) {
-            return false;
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+// Hex string to bytes; returns the byte count, or -1 if it is not hex or longer than `max`.
+static int parse_hex(const char *s, uint8_t *out, size_t max)
+{
+    size_t n = strlen(s);
+    if (n % 2 != 0 || n / 2 > max) {
+        return -1;
+    }
+    for (size_t i = 0; i < n / 2; i++) {
+        int hi = hex_digit(s[2 * i]), lo = hex_digit(s[2 * i + 1]);
+        if (hi < 0 || lo < 0) {
+            return -1;
         }
+        out[i] = (uint8_t)(hi << 4 | lo);
     }
-    return true;
+    return (int)(n / 2);
 }
 
 static void sha256(const uint8_t *data, size_t len, uint8_t out[32])
@@ -214,22 +237,31 @@ static void cmd_pubkey()
 
 static void cmd_sign(const char *arg)
 {
-    uint8_t payload[32];
-    if (!arg || !parse_hex(arg, payload, sizeof(payload))) {
-        return reply_err("SIGN needs a 32-byte hex payload");
+    int len = arg ? parse_hex(arg, s_preimage, sizeof(s_preimage)) : -1;
+    if (len <= 32) {
+        return reply_err("SIGN needs the hex auth preimage (33..4096 bytes)");
     }
     if (!se_is_provisioned()) {
         return reply_err(se_status_str(SE_ERR_NOT_PROVISIONED));
     }
-    // The payload is the Soroban auth hash; show it so it can be compared with the host.
-    char hexline[4][17];
-    for (int i = 0; i < 4; i++) {
-        for (int j = 0; j < 8; j++) {
-            snprintf(&hexline[i][2 * j], 3, "%02x", payload[8 * i + j]);
-        }
+    // The device hashes the preimage itself, so the screen describes exactly
+    // what the signature authorizes, whatever the host claims.
+    uint8_t payload[32];
+    sha256(s_preimage, (size_t)len, payload);
+    auth_summary_t summary;
+    auth_decode(s_preimage, (size_t)len, &s_networks, &summary);
+    static char text[10][AUTH_COLS + 2];
+    const char *lines[10];
+    int n = auth_format(&summary, payload, text, 10);
+    for (int i = 0; i < n; i++) {
+        lines[i] = text[i];
     }
-    const char *lines[] = {"Soroban auth payload", hexline[0], hexline[1], hexline[2], hexline[3]};
-    if (!require_touch("SIGN", lines, 5)) {
+    if (summary.kind == AUTH_TRANSFER) {
+        Serial.printf("# %s %s%s to %s\n", summary.function, summary.amount, summary.native_xlm ? " XLM" : "", summary.to);
+    } else if (summary.kind == AUTH_UNDECODED) {
+        Serial.println("# cannot decode the preimage: blind signature");
+    }
+    if (!require_touch("SIGN", lines, n)) {
         schedule_idle();
         return;
     }
@@ -359,8 +391,10 @@ void setup()
     // Library logs must never reach the USB-CDC protocol channel.
     esp_log_level_set("*", ESP_LOG_NONE);
     board_init();
+    Serial.setRxBufferSize(1024);
     Serial.begin(115200);
     psa_crypto_init();
+    auth_networks_init(&s_networks, sha256);
     se_open();
     display_init();
     show_idle();
@@ -368,7 +402,7 @@ void setup()
 
 void loop()
 {
-    static char line[160];
+    static char line[2 * MAX_PREIMAGE + 16];
     static size_t len = 0;
     static bool overflow = false;
     while (Serial.available()) {

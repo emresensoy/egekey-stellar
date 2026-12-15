@@ -36,6 +36,7 @@ void display_init()
     tft.initR(INITR_GREENTAB);
     tft.setSPISpeed(16000000);
     tft.setRotation(2);
+    tft.setTextWrap(false);
     tft.fillScreen(BG);
     digitalWrite(PIN_TFT_BL, HIGH);
 }
@@ -61,10 +62,14 @@ void display_request(const char *title, const char *const *lines, int n_lines)
 {
     header(title);
     int y = 22;
-    for (int i = 0; i < n_lines && y < H - 40; i++, y += 11) {
-        tft.setCursor(3, y);
-        tft.print(lines[i]);
+    for (int i = 0; i < n_lines && y + 8 <= H - 38; i++, y += 10) {
+        const char *text = lines[i];
+        bool warn = text[0] == '!';  // warning lines: red, without the marker
+        tft.setTextColor(warn ? ST77XX_RED : FG);
+        tft.setCursor(1, y);  // 21 columns of 6 px fit from x = 1
+        tft.print(warn ? text + 1 : text);
     }
+    tft.setTextColor(FG);
     tft.setTextColor(ST77XX_GREEN);
     tft.setCursor(3, H - 34);
     tft.print("USER: approve");

@@ -1,6 +1,8 @@
-// Signers produce the hybrid signature for a 32-byte Soroban auth payload:
+// Signers produce the hybrid signature for a Soroban auth payload, given its
+// preimage (HashIdPreimage XDR; the payload is its SHA-256). The device gets
+// the preimage, not the hash, so it can show what it is asked to authorize:
 // ML-DSA-44 plus ECDSA on the curve of the device's secure-element key
-// (secp256r1 on the EgeKey board, secp256k1 on EserLink).
+// (secp256r1 by default; secp256k1 with a -DWALLET_SECP256K1 build).
 //
 // Keys:       { mlDsa44, curve, ecdsa: 65-byte SEC-1 point }
 // Signatures: { mlDsa44, curve, ecdsa: r||s (secp256r1) or r||s||recovery id (secp256k1) }
@@ -10,7 +12,7 @@
 // bridge, tools/serial_bridge.py) using the line protocol in docs/PROTOCOL.md;
 // there the ECDSA key never leaves the SE050 and the ML-DSA seed is derived
 // from it with ECDH.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import net from 'node:net';
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
@@ -39,6 +41,17 @@ export function curveFromAlg(alg) {
  * which the SE050 does not return. Try both and keep the one that gives `pub`.
  * Returns r || s || recovery id.
  */
+/** Largest preimage the firmware accepts (MAX_PREIMAGE in firmware/src/main.cpp). */
+export const MAX_PREIMAGE = 4096;
+
+/** The Soroban auth payload: SHA-256 of the HashIdPreimage XDR. */
+export function authPayload(preimage) {
+  if (!(preimage instanceof Uint8Array) || preimage.length <= 32) {
+    throw new Error('sign() takes the auth preimage XDR, not the 32-byte payload');
+  }
+  return new Uint8Array(createHash('sha256').update(preimage).digest());
+}
+
 export function withRecoveryId(rs, payload, pub) {
   for (const bit of [0, 1]) {
     const point = secp256k1.Signature.fromBytes(rs, 'compact').addRecoveryBit(bit).recoverPublicKey(payload);
@@ -94,8 +107,8 @@ export class SimSigner {
     };
   }
 
-  async sign(payload) {
-    expectLen('payload', payload, 32);
+  async sign(preimage) {
+    const payload = authPayload(preimage);
     // The payload is already a SHA-256 hash: sign it as the digest, low-S as Soroban requires.
     const rs = CURVES[this.curve].sign(payload, this.ecdsaSecret, { prehash: false, lowS: true, format: 'compact' });
     return {
@@ -177,10 +190,11 @@ export class SerialSigner {
   }
 
   /** Blocks until the user presses the button on the device (or it times out). */
-  async sign(payload, { onNote } = {}) {
-    expectLen('payload', payload, 32);
+  async sign(preimage, { onNote } = {}) {
+    const payload = authPayload(preimage);
+    if (preimage.length > MAX_PREIMAGE) throw new Error(`auth preimage is ${preimage.length} bytes; the device takes ${MAX_PREIMAGE}`);
     const keys = await this.publicKeys();
-    const [ml, ec] = (await this.command(`SIGN ${hex(payload)}`, { timeoutMs: 65000, onNote })).split(' ');
+    const [ml, ec] = (await this.command(`SIGN ${hex(preimage)}`, { timeoutMs: 65000, onNote })).split(' ');
     const rs = expectLen('ECDSA signature', unhex(ec), EC_SIG_LEN);
     return {
       mlDsa44: expectLen('ML-DSA-44 signature', unhex(ml), ML_DSA_44_SIG_LEN),

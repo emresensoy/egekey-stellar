@@ -13,7 +13,10 @@ const { p256 } = await import('@noble/curves/nist.js');
 const { secp256k1 } = await import('@noble/curves/secp256k1.js');
 const { scValToNative } = await import('@stellar/stellar-sdk');
 const { ML_DSA_CONTEXT } = await import('../src/config.js');
-const { SimSigner, SerialSigner, openSigner, CURVES, curveFromAlg } = await import('../src/signers.js');
+const { SimSigner, SerialSigner, openSigner, CURVES, curveFromAlg, authPayload } = await import('../src/signers.js');
+
+// Any bytes stand in for the auth preimage; signers sign SHA-256 of them.
+const preimageOf = (fill, len = 64) => new Uint8Array(len).fill(fill);
 const { signersScVal, toStroops } = await import('../src/account.js');
 
 const P256_HALF_N = 0x7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8n;
@@ -36,10 +39,11 @@ for (const curve of ['secp256r1', 'secp256k1']) {
     assert.equal(keys.ecdsa.length, 65);
     assert.equal(keys.ecdsa[0], 0x04);
 
-    const payload = new Uint8Array(32).fill(0x42);
+    const preimage = preimageOf(0x42);
     for (let i = 0; i < 20; i++) {
-      payload[0] = i;
-      const sig = await signer.sign(payload);
+      preimage[0] = i;
+      const payload = authPayload(preimage);
+      const sig = await signer.sign(preimage);
       assert.equal(sig.curve, curve);
       assert.equal(sig.mlDsa44.length, 2420);
       assert.ok(ml_dsa44.verify(sig.mlDsa44, payload, keys.mlDsa44, { context: ML_DSA_CONTEXT }));
@@ -122,8 +126,8 @@ test('serial protocol: notes are reported, OK carries the signatures', async () 
         : ['# touch to approve, hold to reject', 'garbage from a log line', `OK ${ml} ${p}\r`],
   );
   const notes = [];
-  const sig = await signer.sign(new Uint8Array(32).fill(0x11), { onNote: (n) => notes.push(n) });
-  assert.equal(written[2], `SIGN ${'11'.repeat(32)}\n`);
+  const sig = await signer.sign(preimageOf(0x11), { onNote: (n) => notes.push(n) });
+  assert.equal(written[2], `SIGN ${'11'.repeat(64)}\n`);
   assert.deepEqual(notes, ['touch to approve, hold to reject']);
   assert.equal(sig.mlDsa44.length, 2420);
   assert.equal(sig.curve, 'secp256r1');
@@ -136,15 +140,15 @@ test('serial protocol: secp256k1 device signatures get the recovery id', async (
   const { signer } = fakeDevice((line) => {
     if (line === 'INFO') return ['OK {"fw":"0.3.0","board":"eserlink","alg":"ml-dsa-44+secp256k1","provisioned":true}'];
     if (line === 'PUBKEY') return [`OK ${'00'.repeat(1312)} ${Buffer.from(pub).toString('hex')}`];
-    const payload = Buffer.from(line.split(' ')[1], 'hex');
+    const payload = authPayload(Buffer.from(line.split(' ')[1], 'hex'));
     const rs = secp256k1.sign(payload, sk, { prehash: false, lowS: true, format: 'compact' });
     return [`OK ${'ab'.repeat(2420)} ${Buffer.from(rs).toString('hex')}`];
   });
   const keys = await signer.publicKeys();
   assert.equal(keys.curve, 'secp256k1');
   for (let i = 0; i < 8; i++) {
-    const payload = new Uint8Array(32).fill(i + 1);
-    const sig = await signer.sign(payload);
+    const payload = authPayload(preimageOf(i + 1));
+    const sig = await signer.sign(preimageOf(i + 1));
     assert.equal(sig.ecdsa.length, 65);
     const recovered = secp256k1.Signature.fromBytes(sig.ecdsa.slice(0, 64), 'compact')
       .addRecoveryBit(sig.ecdsa[64])
@@ -159,23 +163,23 @@ test('serial protocol: a secp256k1 signature from another key is refused', async
   const { signer } = fakeDevice((line) => {
     if (line === 'INFO') return ['OK {"fw":"0.3.0","alg":"ml-dsa-44+secp256k1","provisioned":true}'];
     if (line === 'PUBKEY') return [`OK ${'00'.repeat(1312)} ${Buffer.from(pub).toString('hex')}`];
-    const payload = Buffer.from(line.split(' ')[1], 'hex');
+    const payload = authPayload(Buffer.from(line.split(' ')[1], 'hex'));
     const rs = secp256k1.sign(payload, other, { prehash: false, lowS: true, format: 'compact' });
     return [`OK ${'ab'.repeat(2420)} ${Buffer.from(rs).toString('hex')}`];
   });
-  await assert.rejects(signer.sign(new Uint8Array(32).fill(9)), /does not match the device public key/);
+  await assert.rejects(signer.sign(preimageOf(9)), /does not match the device public key/);
 });
 
 test('serial protocol: ERR becomes an exception', async () => {
   const { signer } = fakeDevice((line) => (line === 'INFO' ? [INFO_P256] : line === 'PUBKEY' ? [PUBKEY_P256] : ['ERR rejected on device']));
-  await assert.rejects(signer.sign(new Uint8Array(32)), /rejected on device/);
+  await assert.rejects(signer.sign(preimageOf(0)), /rejected on device/);
 });
 
 test('serial protocol: wrong signature length is refused', async () => {
   const { signer } = fakeDevice((line) =>
     line === 'INFO' ? [INFO_P256] : line === 'PUBKEY' ? [PUBKEY_P256] : [`OK ${'ab'.repeat(10)} ${'cd'.repeat(64)}`],
   );
-  await assert.rejects(signer.sign(new Uint8Array(32)), /expected 2420 bytes/);
+  await assert.rejects(signer.sign(preimageOf(0)), /expected 2420 bytes/);
 });
 
 test('serial protocol: commands are serialized', async () => {
@@ -199,4 +203,13 @@ test('tcp transport: line protocol over a raw socket bridge', async () => {
     await signer.close();
     server.close();
   }
+});
+
+test('signers take the auth preimage, never a bare 32-byte payload', async () => {
+  const signer = new SimSigner({ curve: 'secp256r1', mlDsaSeed: '07'.repeat(32), ecdsaSecret: '01'.repeat(32) });
+  await assert.rejects(signer.sign(new Uint8Array(32)), /auth preimage XDR/);
+  const { signer: device, written } = fakeDevice((line) => (line === 'INFO' ? [INFO_P256] : [PUBKEY_P256]));
+  await assert.rejects(device.sign(new Uint8Array(32)), /auth preimage XDR/);
+  await assert.rejects(device.sign(preimageOf(1, 4097)), /the device takes 4096/);
+  assert.ok(!written.some((l) => l.startsWith('SIGN')));
 });
