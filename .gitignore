@@ -6,3 +6,4 @@ node_modules/
 .stellar/
 test_snapshots/
 .egekey/
+firmware/dist/

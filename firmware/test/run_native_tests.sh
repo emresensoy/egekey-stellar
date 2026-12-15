@@ -16,3 +16,4 @@ gcc -O2 -Wall -Wextra -Wno-deprecated-declarations \
   -lcrypto -o "$out/native_test"
 "$out/native_test" "$out/kat.txt"
 node "$here/crosscheck.mjs" "$out/kat.txt" "$fw/../host"
+node "$fw/tools/ecdh_points.mjs" --check

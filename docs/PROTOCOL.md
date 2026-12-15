@@ -1,7 +1,10 @@
 # EgeKey USB protocol
 
 The EgeKey shows up as a USB-CDC serial port (`/dev/ttyACM*` on Linux, `COMx`
-on Windows). The baud rate is ignored. The host sends one command per line,
+on Windows). The baud rate is ignored. A board on another PC can be reached
+through `tools/serial_bridge.py` (raw TCP; the host takes `-d tcp://host:port`).
+Wait about a second after connecting before the first command: the bridge
+opens the COM port when a client connects. The host sends one command per line,
 terminated by `\n`. The device answers with exactly one final line:
 
 - `OK <result>` on success
@@ -14,20 +17,23 @@ previous one has arrived.
 
 | Command | Result after `OK` | Touch | Notes |
 |---|---|---|---|
-| `INFO` | `{"fw":"0.1.0","alg":"ml-dsa-44+p256","provisioned":true,"se050":"ok"}` | no | |
-| `PUBKEY` | `<ml-dsa-44 public key, 1312 B hex> <P-256 public key, 65 B hex>` | no | P-256 key is SEC-1 uncompressed (`04‖X‖Y`) |
-| `SIGN <payload>` | `<ml-dsa-44 signature, 2420 B hex> <P-256 signature, 64 B hex>` | yes | `payload` is the 32-byte Soroban auth payload in hex |
-| `PROVISION` | `provisioned` | yes | Only once. Fails with `ERR already provisioned` afterwards |
+| `INFO` | `{"fw":"0.5.0","board":"eserlink","alg":"ml-dsa-44+p256","provisioned":true,"se050":"ok","button":"released"}` | no | `alg` names the ECDSA curve: `p256` (default build) or `secp256k1` (`-DWALLET_SECP256K1`) |
+| `PUBKEY` | `<ml-dsa-44 public key, 1312 B hex> <ECDSA public key, 65 B hex>` | no | ECDSA key is SEC-1 uncompressed (`04‖X‖Y`) |
+| `SIGN <payload>` | `<ml-dsa-44 signature, 2420 B hex> <ECDSA r‖s, 64 B hex>` | yes | `payload` is the 32-byte Soroban auth payload in hex |
+| `PROVISION` | `provisioned` | yes | Once. `ERR already provisioned` afterwards |
 | `KAT` | `<sha256(pk) hex> <sha256(sig) hex>` | no | Fixed test vector, see below |
+| `BOOTLOADER` | `rebooting into download mode` | no | Reboots into the ROM serial downloader, for flashing without the BOOT button |
 
 ## Touch
 
 When a command needs a touch, the device sends
-`# touch to approve, hold to reject` and blinks the LED.
+`# touch to approve, hold to reject`, blinks the LED and, on boards with a
+display, shows the request (for `SIGN`, the payload in hex) with a countdown.
 
 - A short press approves.
 - Holding the button for 1.5 s rejects: `ERR rejected on device`.
-- Doing nothing for 30 s gives `ERR touch timeout`.
+- Doing nothing for 30 s gives `ERR touch timeout (loops N, low M)`; the
+  counters help tell a missed press from a button that is not read.
 
 ## Signatures
 
@@ -35,27 +41,35 @@ For `SIGN`, both signatures cover the same 32-byte payload:
 
 - **ML-DSA-44**: FIPS 204 `ML-DSA.Sign` (pure, hedged) with the payload as the
   message and context `egekey/stellar/v1`.
-- **P-256**: ECDSA computed by the SE050, with the payload used directly as the
-  digest. `s` is normalized to low-S, because Soroban rejects high-S.
+- **ECDSA**: computed by the SE050, with the payload used directly as the
+  digest. `s` is normalized to low-S, because Soroban rejects high-S. For
+  secp256k1 the contract recovers the public key, so the host appends the
+  recovery id (it tries both and keeps the one that gives the device's key).
 
 The payload is already a SHA-256 hash: Soroban computes it over the
 `HashIdPreimage` of the authorization entry.
 
 ## Keys
 
-`PROVISION` creates two objects inside the SE050:
+The wallet uses one EC key pair inside the SE050, object `0x53544C01`
+("STL"), NIST P-256 by default. `PROVISION` makes the SE050 generate it; the
+SE050 never exports the private key. The firmware touches no other object, so
+objects of other apps on a shared SE050 (EgeKey's `0x45474B..` range) are left
+alone.
 
-- `0x45474B01`: a NIST P-256 key pair, generated on chip.
-- `0x45474B02`: a 32-byte HMAC-SHA256 key, taken from the ESP32-S3 hardware
-  RNG.
-
-The SE050 never exports either secret. For each `PUBKEY` and `SIGN`, the
-firmware derives the ML-DSA-44 seed as follows:
+For each `PUBKEY` and `SIGN`, the firmware derives the ML-DSA-44 seed from the
+same key with ECDH against a fixed point `Q`:
 
 ```
-seed = PBKDF2-HMAC-SHA256(key = 0x45474B02, salt = "egekey/stellar/ml-dsa-44/v1", iterations = 1, length = 32)
+x    = ECDH(wallet key, Q).x          (computed inside the SE050)
+seed = SHA-256("egekey/stellar/ml-dsa-44/v1" || x)
 (pk, sk) = ML-DSA-44.KeyGen_internal(seed)
 ```
+
+`Q` is the first point with x = SHA-256("egekey/stellar/ecdh-point/<curve>" ||
+counter) and even y, so its discrete log is unknown and only the holder of the
+wallet key can compute `x`. `firmware/tools/ecdh_points.mjs --check` re-derives
+both points and compares them with the firmware.
 
 After signing, `seed` and `sk` are wiped from RAM.
 

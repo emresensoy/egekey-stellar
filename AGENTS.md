@@ -14,14 +14,17 @@ prints a stellar.expert link for each transaction.
 ## Layout
 
 - `contracts/egekey-account`: Soroban custom account (Rust, soroban-sdk 30). Its
-  `__check_auth` verifies ML-DSA-44 (context `egekey/stellar/v1`) and
-  secp256r1 over the 32-byte auth payload.
+  `__check_auth` verifies ML-DSA-44 (context `egekey/stellar/v1`) and ECDSA
+  (secp256r1 verify, or secp256k1 key recovery) over the 32-byte auth payload.
 - `host`: Node CLI (`src/cli.js`). `src/signers.js` holds `SimSigner` (keys in
-  `.egekey/sim-device.json`) and `SerialSigner` (USB protocol, see
+  `.egekey/sim-device.json`) and `SerialSigner` (USB or `tcp://` bridge, see
   `docs/PROTOCOL.md`). `src/account.js` holds the Stellar operations.
-- `firmware`: PlatformIO project for the EgeKey board (ESP32-S3 + SE050E).
+- `firmware`: PlatformIO project, envs `egekey` (ESP32-S3 + SE050E2) and
+  `eserlink` (ESP32-S3 + SE050C1 + ST7735). Pins in `src/board.h`. The wallet
+  key is P-256 at SE050 object `0x53544C01`.
   `lib/` holds vendored third-party code. Do not edit it, except
-  `lib/se05x_nano/port/`.
+  `lib/se05x_nano/port/`. `flash-remote.sh` flashes through
+  `tools/serial_bridge.py`.
 - `hardware`: KiCad schematic.
 
 ## Checks
@@ -38,7 +41,12 @@ firmware/test/run_native_tests.sh     # needs gcc and libssl-dev
 
 - The ML-DSA context string must match in three places: `contracts/.../lib.rs`
   `ML_DSA_CONTEXT`, `host/src/config.js` and `firmware/src/main.cpp`.
-- P-256 signatures must be low-S. Soroban rejects high-S.
+- ECDSA signatures must be low-S. Soroban rejects high-S. secp256k1
+  signatures carry the recovery id as a 65th byte; the host computes it.
 - The contract's `Signers` and `HybridSignature` structs are encoded as
-  ScMaps with the keys `ml_dsa_44` and `p256`, in that order.
+  ScMaps with the keys `classic` and `ml_dsa_44`, in that order; `classic` is
+  the enum vec `[Secp256r1|Secp256k1, bytes]`.
+- On boards that also run other EgeKey apps: never write, delete or create
+  SE050 objects in `0x45474B..`, never erase flash or write NVS (`0x9000`),
+  never flash merged images. Identify the board (MAC) before any write.
 - Never commit `.egekey/`: it holds the fee-payer secret and the simulator keys.

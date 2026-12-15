@@ -5,9 +5,11 @@ signatures at once**:
 
 - **ML-DSA-44** (NIST FIPS 204, post-quantum), computed on the ESP32-S3.
 - **ECDSA P-256** (classical), computed inside an **NXP SE050** secure element.
+  The contract also accepts secp256k1 keys.
 
 The smart account's `__check_auth` verifies both signatures on chain, using the
-ML-DSA verifier added in Protocol 30 and the secp256r1 verifier. A transfer is
+ML-DSA verifier added in Protocol 30 and the secp256r1 verifier or secp256k1
+key recovery. A transfer is
 authorized only when both signatures check out.
 
 ## Why
@@ -24,10 +26,10 @@ alone does not lose the funds. EgeKey does exactly that, in hardware:
 
 | Attack | Still protected by |
 |---|---|
-| Quantum computer forges P-256 | ML-DSA-44 |
-| Flaw in ML-DSA, or in its implementation | P-256 key inside the SE050 |
+| Quantum computer forges ECDSA | ML-DSA-44 |
+| Flaw in ML-DSA, or in its implementation | ECDSA key inside the SE050 |
 | Stolen laptop or host malware | The keys never leave the device, and every signature needs a button press |
-| Copy of the ESP32 flash | Contains no key: the ML-DSA seed is derived from a secret inside the SE050 |
+| Copy of the ESP32 flash | Contains no key: the ML-DSA seed is derived with ECDH from the key inside the SE050 |
 
 **Who it is for:** people and teams who hold value on Stellar for years, such
 as treasuries, RWA issuers, DAOs and long-term holders. For them,
@@ -40,14 +42,14 @@ account is already hybrid, and moving to a new device is one `rotate` call.
  ┌──────────── EgeKey (USB) ────────────┐        ┌────────── host (egekey CLI) ──────────┐
  │ ESP32-S3                              │  USB   │ build tx → simulate → auth payload    │
  │  ML-DSA-44 sign (mldsa-native)        │◄──────►│ SIGN <payload>                        │
- │  seed = PBKDF2(SE050 HMAC key)        │  CDC   │ attach HybridSignature, submit        │
- │ SE050E (I2C)                          │        └──────────────────┬────────────────────┘
- │  P-256 key generated on chip          │                           │ Soroban RPC
+ │  seed = SHA-256(ECDH(SE050 key, Q))   │  CDC   │ attach HybridSignature, submit        │
+ │ SE050 (I2C)                           │        └──────────────────┬────────────────────┘
+ │  ECDSA key (P-256 or secp256k1)       │                           │ Soroban RPC
  │ button = approve / hold = reject      │                           ▼
  └───────────────────────────────────────┘        ┌───────── egekey-account (Soroban) ────┐
                                                   │ __check_auth(payload, sig):           │
                                                   │   ml_dsa_44_verify(pk, payload, ctx)  │
-                                                  │   secp256r1_verify(pk, payload)       │
+                                                  │   secp256r1_verify / secp256k1_recover│
                                                   │ rotate(new signers)  (self-auth)      │
                                                   └───────────────────────────────────────┘
 ```
@@ -57,7 +59,7 @@ account is already hybrid, and moving to a new device is one `rotate` call.
 | Smart account | [`contracts/egekey-account`](contracts/egekey-account/src/lib.rs) | Soroban custom account: hybrid `__check_auth`, `rotate`, `signers` |
 | Host CLI | [`host`](host/src) | Deploys and funds the account, signs auth entries with the device, submits. Includes a **software simulator** of the device |
 | Firmware | [`firmware`](firmware/src) | ESP32-S3 + SE050 signer, PlatformIO / Arduino-ESP32 |
-| Hardware | [`hardware/EGEKEY_BT.kicad_sch`](hardware/EGEKEY_BT.kicad_sch) | EgeKey schematic: ESP32-S3-MINI-1-N8, SE050E2, USB-C, one button, one LED |
+| Hardware | [`hardware/EGEKEY_BT.kicad_sch`](hardware/EGEKEY_BT.kicad_sch) | EgeKey schematic: ESP32-S3-MINI-1-N8, SE050E2, USB-C, one button, one LED. The firmware also runs on the EserLink board (ESP32-S3-WROOM-1, SE050C1, USER button, WS2812B, ST7735 display) |
 | Device protocol | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | USB line protocol and key derivation |
 
 ## How to run
@@ -76,7 +78,7 @@ The demo:
 1. creates a fee-payer account with friendbot;
 2. deploys a new EgeKey account with the simulator's keys;
 3. funds the account with 10 XLM;
-4. sends 2.5 XLM back. This transfer is authorized by an ML-DSA-44 + P-256 signature that Soroban verifies on chain;
+4. sends 2.5 XLM back. This transfer is authorized by an ML-DSA-44 + ECDSA signature that Soroban verifies on chain;
 5. prints the stellar.expert link for each transaction.
 
 The fee payer pays network fees only. It cannot move the account's funds.
@@ -98,8 +100,9 @@ node src/cli.js send --to G... --amount 1.5     # transfer, signed by the device
 node src/cli.js rotate --new-device /dev/ttyACM1
 ```
 
-Pass `--device /dev/ttyACM0` (or `COM5`), or set `EGEKEY_DEVICE`, to use a real
-EgeKey instead of the simulator. Local state (the fee-payer secret, the
+Pass `--device /dev/ttyACM0` (or `COM5`, or `tcp://host:4820` for a board on
+another PC behind `tools/serial_bridge.py`), or set `EGEKEY_DEVICE`, to use a
+real EgeKey instead of the simulator. Local state (the fee-payer secret, the
 simulator keys and the account id) is kept in `.egekey/` and is never
 committed.
 
@@ -113,33 +116,62 @@ committed.
 ### Tests
 
 ```bash
-cargo test -p egekey-account          # contract: 9 tests, including budget (~4.6M CPU per __check_auth)
-cd host && npm test                   # host: simulator, ScVal encoding, serial protocol
-firmware/test/run_native_tests.sh     # firmware code on the PC: DER→low-S vs OpenSSL, ML-DSA vs @noble/post-quantum
+cargo test -p egekey-account          # contract: 12 tests on both curves, incl. budget (~4.6M / 3.9M CPU per __check_auth)
+cd host && npm test                   # host: simulator on both curves, recovery id, ScVal encoding, serial and TCP protocol
+firmware/test/run_native_tests.sh     # firmware code on the PC: DER→low-S vs OpenSSL (both curves), ML-DSA vs @noble/post-quantum, ECDH points
 ```
 
-### Firmware (EgeKey board)
+### Firmware
+
+Two PlatformIO environments share the code; pins are in `firmware/src/board.h`.
+
+| Env | Board | UI |
+|---|---|---|
+| `egekey` | EgeKey: ESP32-S3-MINI-1-N8, SE050E2 | button + LED |
+| `eserlink` | EserLink: ESP32-S3-WROOM-1-N16R8, SE050C1 | USER button, WS2812B, ST7735 128x160 display showing the request |
+
+On both, `provision` makes the SE050 generate a P-256 key at `0x53544C01`;
+the firmware touches no other SE050 object.
 
 ```bash
 cd firmware
-pio run -t upload                     # PlatformIO, board: ESP32-S3-MINI-1-N8
+pio run -e egekey -t upload
 cd ../host
 node src/cli.js -d /dev/ttyACM0 kat         # device ML-DSA matches an independent implementation
-node src/cli.js -d /dev/ttyACM0 provision   # press the button; creates the keys in the SE050
+node src/cli.js -d /dev/ttyACM0 provision   # press the button; the SE050 generates the key
 node src/cli.js -d /dev/ttyACM0 init
 node src/cli.js -d /dev/ttyACM0 send --to G... --amount 1
 ```
+
+For a board on another PC, run `tools/serial_bridge.py --port COM22 --listen
+0.0.0.0:4820 --allow <your ip>` there, then `firmware/flash-remote.sh eserlink
+<pc-ip>:4820` here (set `EXPECT_MAC` to refuse to write any other board). The script writes only the bootloader, partition table,
+`boot_app0` and app images, so data partitions such as NVS (`0x9000`) are left
+untouched. Never flash a merged image or erase the flash of a board that holds
+other apps' data.
 
 ## Testnet evidence
 
 | What | Link |
 |---|---|
-| Contract wasm (`25f3b01a…2e08`) upload | [a785ecf7…](https://stellar.expert/explorer/testnet/tx/a785ecf708a0e29344764afb5b320c693b1c03c1f16d701bd303cddf387e5c39) |
-| Account `CCAOHA5P7OO6L2TZZCIZ6LUZ3DZMJTUTV65TTV3734LCAMUPHQV2PHRN` | [contract](https://stellar.expert/explorer/testnet/contract/CCAOHA5P7OO6L2TZZCIZ6LUZ3DZMJTUTV65TTV3734LCAMUPHQV2PHRN) · [deploy](https://stellar.expert/explorer/testnet/tx/99ce97b49beec52d8be04e4bf72e6612c1a25dbef5d2ed1304185626abb7f015) |
-| Hybrid-signed XLM transfer from that account | [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375da21ee103a75a8a7f7088e65b12e8604ebfec1cdce81b65516) |
-| `npm run demo` account `CCZLUKKHRJCAZVVKRVKZWTFQKEZEY6CBBXPYVNFPRJ7JFZKCM5IK3QE5` | [deploy](https://stellar.expert/explorer/testnet/tx/99bfcab194c21123a346e4e506fa7b2138cc5fea2645da7736c4bead258e0da0) · [fund](https://stellar.expert/explorer/testnet/tx/611b5bc36bb0c9eb0450de15413fdea5cba1fd2c21cd8f3d3f70b9c92c8e0174) · [hybrid transfer](https://stellar.expert/explorer/testnet/tx/f7f0c74ad9c66ac970b13d7335c0dfe35f52aa8d674fd7a5df36f2c86153db6b) |
+| Contract wasm (`98bf55f9…586c`) upload | [2c7922fb…](https://stellar.expert/explorer/testnet/tx/2c7922fb3fe90bcf443b82eca3688485fa0916b5848725c2d27ec0f396149540) |
+| ML-DSA-44 + secp256r1 account `CDXDDEDT3YV22ARHYOCG77KM3ORE4RTSOXMUFJ3IQIEZ5LOJW76NCZW7` | [deploy](https://stellar.expert/explorer/testnet/tx/538617366a4f0f6d6ddbe4fcec415c9e258258711c356051c7a90ba279e5e2af) · [fund](https://stellar.expert/explorer/testnet/tx/0b6fb71e769df7454e04430551488f334c44e3dacf6d8dfbe57e4946d8d9330a) · [hybrid transfer](https://stellar.expert/explorer/testnet/tx/5645e8075e1acdfcf5cfa076d6c581f2509366b73778ea689d4198367ca95468) |
+| ML-DSA-44 + secp256k1 account `CAA6DDHA7LMKQ55YPWT6ZH4VREETOCSNJK6RZ22P6ZCAHFPLD7XCZY32` | [deploy](https://stellar.expert/explorer/testnet/tx/cdc063fe46ecde2b279887e5ce7b79914f48754627ab0fcb556a147dc1ec4cee) · [fund](https://stellar.expert/explorer/testnet/tx/069b6232919053d9ae497bf759507ac76cefcee8275e39962aa3f8b877176779) · [hybrid transfer](https://stellar.expert/explorer/testnet/tx/ea991a19442db18295048c8cc207f9272eb9b11ff9be45ddf7264e3ce5b6420c) |
 
-The transactions above were signed by the **software simulator**.
+### Signed by the board
+
+EserLink board (ESP32-S3 + SE050C1, firmware 0.5.0), reached over the network
+bridge, button-approved on the device:
+
+| What | Link |
+|---|---|
+| Account `CDLK4V7UM252BJNVGPBV3S43LZ36MFMDK2HHVSEEYIFN77GNJRNUSBFX` (ML-DSA-44 + secp256r1 keys from the board) | [contract](https://stellar.expert/explorer/testnet/contract/CDLK4V7UM252BJNVGPBV3S43LZ36MFMDK2HHVSEEYIFN77GNJRNUSBFX) · [deploy](https://stellar.expert/explorer/testnet/tx/eba276f0eb0e63c8827ca616424d66e896352e1006be7c030da8bfe83c3436e7) · [fund](https://stellar.expert/explorer/testnet/tx/c1f200beca837f4082d4560c6a285211642bebc5bf30300d8c9e632aad573a1d) |
+| 1 XLM transfer, hybrid signature from the board (184 ms on device) | [8b9e63fb…](https://stellar.expert/explorer/testnet/tx/8b9e63fb5f4c7a24375ed35d091b9fb99e2fc162b40f40b506001297fc74da84) |
+
+The transactions in the first table were signed by the **software simulator**. An earlier,
+P-256-only version of the contract is also on testnet (upload
+[a785ecf7…](https://stellar.expert/explorer/testnet/tx/a785ecf708a0e29344764afb5b320c693b1c03c1f16d701bd303cddf387e5c39),
+transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375da21ee103a75a8a7f7088e65b12e8604ebfec1cdce81b65516)).
 Transactions signed by the EgeKey board will be added here after hardware
 bring-up.
 
@@ -149,15 +181,18 @@ bring-up.
 |---|---|
 | Smart account contract, unit tests, testnet deploy | Done |
 | Host CLI with simulator, end-to-end on testnet | Done |
-| Firmware: builds; ML-DSA port and DER→low-S checked on the PC against independent implementations | Done |
-| Firmware running on the EgeKey board, with board-signed testnet transactions | **Not yet**: hardware bring-up in progress |
+| Firmware: builds for both boards; ML-DSA port and DER→low-S checked on the PC against independent implementations | Done |
+| Firmware on the EserLink board: SE050 key generation, ECDH seed, display, button, on-device ML-DSA KAT | Done (2026-12-15, over the network bridge) |
+| Board-signed testnet transactions | Done (EserLink) |
+| Firmware on the EgeKey board | Builds; not yet run on that board |
 | Web UI (WebSerial) | Not started |
 
 ## Security notes and limitations
 
-- **No display.** EgeKey asks for a button press for each signature, like a
-  FIDO key, but it cannot show what it signs. The host shows the payload, and
-  you have to trust what the host shows.
+- **The device cannot yet show what a payload means.** The EgeKey board has no
+  display. The EserLink display shows the 32-byte auth payload, which you can
+  compare with the one the host prints, but not the destination or the amount:
+  that needs the device to parse and hash the authorization preimage itself.
 - **The I2C bus between the ESP32-S3 and the SE050 is not encrypted yet.** The
   SE050 supports PlatformSCP03, but it is not enabled. Until it is, someone
   with physical access and a probe on the bus could capture the derived
@@ -165,7 +200,7 @@ bring-up.
 - **ESP32-S3 flash encryption and secure boot are off** in this build. The
   flash holds no keys, but someone with physical access could replace the
   firmware.
-- **Hedged ML-DSA signing** uses the ESP32-S3 hardware RNG. The P-256 nonce is
+- **Hedged ML-DSA signing** uses the ESP32-S3 hardware RNG. The ECDSA nonce is
   generated inside the SE050.
 - **Testnet only**, and nothing here is audited.
 
