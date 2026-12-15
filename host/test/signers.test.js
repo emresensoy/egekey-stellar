@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,8 +11,8 @@ const { ml_dsa44 } = await import('@noble/post-quantum/ml-dsa.js');
 const { p256 } = await import('@noble/curves/nist.js');
 const { secp256k1 } = await import('@noble/curves/secp256k1.js');
 const { scValToNative } = await import('@stellar/stellar-sdk');
-const { ML_DSA_CONTEXT } = await import('../src/config.js');
-const { SimSigner, SerialSigner, openSigner, CURVES, curveFromAlg, authPayload } = await import('../src/signers.js');
+const { ML_DSA_CONTEXT } = await import('../src/core/signers.js');
+const { SimSigner, DeviceSigner, LineSplitter, openSigner, CURVES, curveFromAlg, authPayload } = await import('../src/signers.js');
 
 // Any bytes stand in for the auth preimage; signers sign SHA-256 of them.
 const preimageOf = (fill, len = 64) => new Uint8Array(len).fill(fill);
@@ -98,18 +97,17 @@ test('amounts convert to stroops exactly', () => {
 
 /** A fake EgeKey: answers each written line through `script`. */
 function fakeDevice(script) {
-  const parser = new EventEmitter();
+  const lines = new LineSplitter();
   const written = [];
-  const port = {
+  const transport = {
     write(line) {
       written.push(line);
-      for (const reply of script(line.trim())) setImmediate(() => parser.emit('data', reply));
+      for (const reply of script(line.trim())) setImmediate(() => lines.push(reply + '\n'));
     },
-    close(cb) {
-      cb();
-    },
+    onLine: (fn) => lines.onLine(fn),
+    close: async () => {},
   };
-  return { signer: new SerialSigner(port, parser), written };
+  return { signer: new DeviceSigner(transport), written };
 }
 
 const INFO_P256 = 'OK {"fw":"0.3.0","alg":"ml-dsa-44+p256","provisioned":true}';

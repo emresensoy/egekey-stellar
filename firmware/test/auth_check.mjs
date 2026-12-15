@@ -3,13 +3,17 @@
 // and compare. Also feeds every truncation and random bit flips, which must
 // decode cleanly or be refused, never crash (run_native_tests.sh builds the
 // driver with ASan/UBSan).
-// Usage: node auth_check.mjs <auth_test binary> <host dir>
+// With a third argument, also checks that the WebAssembly build of the
+// decoder (firmware/tools/wasm) puts the same lines on the screen.
+// Usage: node auth_check.mjs <auth_test binary> <host dir> [auth_preimage.wasm]
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
-const [bin, hostDir] = process.argv.slice(2);
+const [bin, hostDir, wasmPath] = process.argv.slice(2);
 const require = createRequire(join(hostDir, 'package.json'));
 const { xdr, Address, Asset, Networks, Keypair, StrKey, hash, nativeToScVal } = require('@stellar/stellar-sdk');
 
@@ -89,7 +93,7 @@ for (const [netCode, net] of Object.entries(NETS)) {
 const bad = { rc: -1, kind: 0, network: 0, expiration: 0, contract: '', native_xlm: false, function: '', n_args: 0, from: '', to: '', amount: '', n_nested: 0 };
 // malformed: every truncation and trailing byte of a transfer, plus random bit flips (expect rc -1 or a clean decode)
 {
-  const good = preimage(Networks.TESTNET, inv(xlm(Networks.TESTNET), 'transfer', [addr(G()), addr(G()), i128(7n)]), false).toXDR();
+  const good = Buffer.from(preimage(Networks.TESTNET, inv(xlm(Networks.TESTNET), 'transfer', [addr(G()), addr(G()), i128(7n)]), false).toXDR());
   for (let n = 0; n < good.length; n++) out.push(good.subarray(0, n).toString('hex') + '\t' + JSON.stringify(bad));
   out.push(Buffer.concat([good, Buffer.alloc(4)]).toString('hex') + '\t' + JSON.stringify(bad));
   for (let i = 0; i < 3000; i++) {
@@ -98,6 +102,7 @@ const bad = { rc: -1, kind: 0, network: 0, expiration: 0, contract: '', native_x
   }
 }
 const inputs = out.map((l) => l.split('\t')[0]).join('\n') + '\n';
+if (!/^[0-9a-f\n]*$/.test(inputs)) throw new Error('a test vector is not hex');
 const got = execFileSync(bin, { input: inputs, maxBuffer: 64 << 20 }).toString('latin1').trim().split('\n').map((l) => JSON.parse(l));
 let checked = 0, fuzzRefused = 0, fuzzDecoded = 0;
 const failures = [];
@@ -114,3 +119,19 @@ for (const f of failures.slice(0, 5)) console.log('FAIL', JSON.stringify(f));
 console.log(`${failures.length ? 'FAIL' : 'ok  '} auth preimage decoder: ${checked - failures.length}/${checked} SDK vectors, `
   + `${fuzzRefused + fuzzDecoded} bit flips (${fuzzRefused} refused, ${fuzzDecoded} still valid XDR)`);
 if (failures.length || got.length !== out.length) process.exit(1);
+
+if (wasmPath) {
+  const { loadScreen } = await import(pathToFileURL(join(hostDir, 'src', 'core', 'screen.js')).href);
+  const screen = await loadScreen(readFileSync(wasmPath));
+  const native = execFileSync(bin, { input: inputs, env: { ...process.env, LINES: '1' }, maxBuffer: 64 << 20 })
+    .toString('latin1').trim().split('\n');
+  let same = 0;
+  out.forEach((line, i) => {
+    const bytes = Buffer.from(line.split('\t')[0], 'hex');
+    const got = JSON.stringify(screen(bytes).lines.map((l) => (l.warn ? '!' : '') + l.text));
+    if (got === native[i]) same++;
+    else if (same + 5 > i) console.log('FAIL wasm screen', i, got, native[i]);
+  });
+  console.log(`${same === out.length ? 'ok  ' : 'FAIL'} wasm decoder: ${same}/${out.length} screens match the native build`);
+  if (same !== out.length) process.exit(1);
+}

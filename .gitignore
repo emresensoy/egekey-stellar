@@ -7,3 +7,5 @@ node_modules/
 test_snapshots/
 .egekey/
 firmware/dist/
+host/web/dist/
+host/web/public/egekey_account.wasm

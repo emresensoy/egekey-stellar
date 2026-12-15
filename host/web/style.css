@@ -1,0 +1,273 @@
+:root {
+  --bg: #0d1117;
+  --card: #161b22;
+  --line: #30363d;
+  --fg: #e6edf3;
+  --dim: #8b949e;
+  --accent: #00bfff; /* the device's ACCENT, 0x05FF in RGB565 */
+  --ok: #3fb950;
+  --no: #f85149;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+header,
+main,
+footer {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+header h1 {
+  margin: 28px 0 4px;
+  font-size: 28px;
+}
+
+header h1 span {
+  color: var(--dim);
+  font-weight: 400;
+  font-size: 18px;
+}
+
+header p {
+  color: var(--dim);
+  max-width: 800px;
+}
+
+main {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  grid-template-areas:
+    'signer device'
+    'account device'
+    'send device'
+    'log log';
+  gap: 16px;
+  margin-top: 16px;
+}
+
+#signer-card { grid-area: signer; }
+#account-card { grid-area: account; }
+#send-card { grid-area: send; }
+#device-card { grid-area: device; align-self: start; position: sticky; top: 16px; }
+.log { grid-area: log; }
+
+@media (max-width: 800px) {
+  main {
+    grid-template-columns: 1fr;
+    grid-template-areas: 'signer' 'device' 'account' 'send' 'log';
+  }
+  #device-card { position: static; }
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px 18px;
+}
+
+.card h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+.card h2 i {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--bg);
+  font-style: normal;
+  text-align: center;
+  line-height: 22px;
+  font-size: 13px;
+}
+
+button {
+  background: var(--accent);
+  color: var(--bg);
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 14px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.quiet,
+.choice button:not(.active) {
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--line);
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.choice,
+.row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hint {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 12px 0 0;
+}
+
+dt {
+  color: var(--dim);
+}
+
+dd {
+  margin: 0;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 13px;
+  word-break: break-all;
+}
+
+form {
+  display: grid;
+  grid-template-columns: 1fr 160px auto;
+  gap: 10px;
+  align-items: end;
+}
+
+@media (max-width: 600px) {
+  form { grid-template-columns: 1fr; }
+}
+
+label {
+  display: grid;
+  gap: 4px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+input {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: 13px ui-monospace, Menlo, Consolas, monospace;
+}
+
+a {
+  color: var(--accent);
+}
+
+code {
+  font-size: 12px;
+}
+
+/* The EserLink's ST7735, 128x160, at 2x: 21 columns of 6 px, 10 px rows. */
+.lcd {
+  width: 256px;
+  height: 320px;
+  margin: 0 auto 12px;
+  background: #000;
+  border: 10px solid #222;
+  border-radius: 6px;
+  box-sizing: content-box;
+  position: relative;
+  font: 15.5px/20px ui-monospace, Menlo, Consolas, monospace;
+  color: #fff;
+  overflow: hidden;
+}
+
+.lcd .bar {
+  background: var(--accent);
+  color: #000;
+  height: 28px;
+  line-height: 28px;
+  padding: 0 6px;
+  font-weight: 700;
+}
+
+.lcd .lines {
+  padding: 8px 2px 0;
+  white-space: pre;
+}
+
+.lcd .warn {
+  color: #f00;
+}
+
+.lcd .keys {
+  position: absolute;
+  left: 6px;
+  bottom: 22px;
+}
+
+.lcd .ok { color: #0f0; }
+.lcd .no { color: #f00; }
+
+.lcd .count {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 8px;
+  height: 8px;
+}
+
+.lcd .count div {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+}
+
+.lcd .banner {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  height: 36px;
+  line-height: 36px;
+  padding: 0 12px;
+  color: #000;
+}
+
+ol#log {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 14px;
+}
+
+ol#log li {
+  margin: 4px 0;
+}
+
+ol#log .err {
+  color: var(--no);
+}
+
+footer {
+  margin: 24px auto 40px;
+  color: var(--dim);
+  font-size: 13px;
+}

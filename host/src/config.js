@@ -1,25 +1,19 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Networks } from '@stellar/stellar-sdk';
+import { TESTNET } from './core/stellar.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 export const REPO_ROOT = resolve(here, '..', '..');
 export const WASM_PATH = join(REPO_ROOT, 'target', 'wasm32v1-none', 'release', 'egekey_account.wasm');
 
-/** Hash of the egekey-account wasm already uploaded to testnet; used when no local build exists. */
-export const PUBLISHED_WASM_HASH = '98bf55f9fb0f78607271e34cee6c942447fe5e77b31585f869bd06ca7b61586c';
-
 export const NETWORK = {
-  rpcUrl: process.env.EGEKEY_RPC_URL ?? 'https://soroban-testnet.stellar.org',
-  passphrase: process.env.EGEKEY_NETWORK_PASSPHRASE ?? Networks.TESTNET,
-  friendbotUrl: process.env.EGEKEY_FRIENDBOT_URL ?? 'https://friendbot.stellar.org',
-  explorer: process.env.EGEKEY_EXPLORER_URL ?? 'https://stellar.expert/explorer/testnet',
+  rpcUrl: process.env.EGEKEY_RPC_URL ?? TESTNET.rpcUrl,
+  passphrase: process.env.EGEKEY_NETWORK_PASSPHRASE ?? TESTNET.passphrase,
+  friendbotUrl: process.env.EGEKEY_FRIENDBOT_URL ?? TESTNET.friendbotUrl,
+  explorer: process.env.EGEKEY_EXPLORER_URL ?? TESTNET.explorer,
 };
-
-/** Must match ML_DSA_CONTEXT in contracts/egekey-account/src/lib.rs and the firmware. */
-export const ML_DSA_CONTEXT = new TextEncoder().encode('egekey/stellar/v1');
 
 /** Local state (fee-payer secret, simulator keys, deployed contract id). Never committed. */
 export const STATE_DIR = resolve(process.env.EGEKEY_HOME ?? join(REPO_ROOT, '.egekey'));

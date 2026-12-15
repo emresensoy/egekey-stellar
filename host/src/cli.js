@@ -3,7 +3,8 @@
 import { createHash } from 'node:crypto';
 import { Command } from 'commander';
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
-import { ML_DSA_CONTEXT, NETWORK } from './config.js';
+import { NETWORK } from './config.js';
+import { ML_DSA_CONTEXT } from './core/signers.js';
 import { openSigner } from './signers.js';
 import {
   contractLink,
@@ -42,7 +43,7 @@ function requireAccount() {
 }
 
 const hooks = (signer) => ({
-  onPayload: (payload) => {
+  onPreimage: (_preimage, payload) => {
     console.log(`auth payload ${hex(payload)}`);
     if (signer.kind === 'egekey') console.log('Press the button on the EgeKey to sign (LED is blinking)…');
   },

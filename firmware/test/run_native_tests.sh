@@ -20,4 +20,4 @@ node "$fw/tools/ecdh_points.mjs" --check
 
 gcc -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
   -I"$fw/src" "$here/auth_test.c" "$fw/src/auth_preimage.c" -lcrypto -o "$out/auth_test"
-node "$here/auth_check.mjs" "$out/auth_test" "$fw/../host"
+node "$here/auth_check.mjs" "$out/auth_test" "$fw/../host" "$fw/../host/web/public/auth_preimage.wasm"

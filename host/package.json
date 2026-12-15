@@ -10,7 +10,9 @@
   },
   "scripts": {
     "test": "node --test test/",
-    "demo": "node src/cli.js demo"
+    "demo": "node src/cli.js demo",
+    "web": "vite",
+    "web:build": "vite build"
   },
   "engines": {
     "node": ">=20"
@@ -20,7 +22,11 @@
     "@noble/hashes": "^2.5.0",
     "@noble/post-quantum": "^0.8.0",
     "@stellar/stellar-sdk": "^17.5.0",
+    "buffer": "^6.0.3",
     "commander": "^15.1.0",
     "serialport": "^13.0.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.3"
   }
 }

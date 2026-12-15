@@ -12,6 +12,8 @@ ML-DSA verifier added in Protocol 30 and the secp256r1 verifier or secp256k1
 key recovery. A transfer is
 authorized only when both signatures check out.
 
+**Try it in the browser (testnet, no hardware needed): <https://eserchain.org/egekey/>**
+
 ## Why
 
 On Stellar, a classic account is one Ed25519 key, and its public key is on
@@ -58,6 +60,7 @@ account is already hybrid, and moving to a new device is one `rotate` call.
 |---|---|---|
 | Smart account | [`contracts/egekey-account`](contracts/egekey-account/src/lib.rs) | Soroban custom account: hybrid `__check_auth`, `rotate`, `signers` |
 | Host CLI | [`host`](host/src) | Deploys and funds the account, signs auth entries with the device, submits. Includes a **software simulator** of the device |
+| Web page | [`host/web`](host/web) | The same flow in the browser: simulator or a real EgeKey over WebSerial, with the device screen rendered by the firmware's decoder compiled to WebAssembly |
 | Firmware | [`firmware`](firmware/src) | ESP32-S3 + SE050 signer, PlatformIO / Arduino-ESP32 |
 | Hardware | [`hardware/EGEKEY_BT.kicad_sch`](hardware/EGEKEY_BT.kicad_sch) | EgeKey schematic: ESP32-S3-MINI-1-N8, SE050E2, USB-C, one button, one LED (all rights reserved, not Apache-2.0). The firmware also runs on the EserLink board (ESP32-S3-WROOM-1, SE050C1, USER button, WS2812B, ST7735 display) |
 | Device protocol | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | USB line protocol and key derivation |
@@ -82,6 +85,32 @@ The demo:
 5. prints the stellar.expert link for each transaction.
 
 The fee payer pays network fees only. It cannot move the account's funds.
+
+### Web page
+
+**Try it: <https://eserchain.org/egekey/>** (testnet; the simulator needs
+nothing installed). Or run it locally:
+
+```bash
+cd host
+npm install
+npm run web          # open http://localhost:5173
+```
+
+1. **Signer:** *Simulator* keeps its keys in the browser's local storage;
+   *EgeKey over USB* talks to the board over WebSerial (Chrome or Edge).
+2. **Create account:** deploys the account contract with the signer's two
+   public keys and funds it with 20 testnet XLM.
+3. **Send:** builds the transfer and shows the device screen for the
+   authorization: network, amount, destination. With the simulator you press
+   *Approve* on the page; with the board you press its button.
+
+The device screen on the page is drawn by `firmware/src/auth_preimage.c`, the
+decoder the firmware runs, compiled to WebAssembly
+(`firmware/tools/wasm/build.sh`; `host/web/public/auth_preimage.wasm` is
+committed, so the page builds without clang). `npm run web:build` writes a
+static site to `host/web/dist`; `host/web/deploy-eserchain.sh` publishes
+it to eserchain.org.
 
 Without a local build, the demo uses the contract wasm that is already
 uploaded to testnet. To build and use your own wasm instead (needs Rust and the
@@ -189,7 +218,8 @@ transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375
 | Encrypted ESP32–SE050 link (ECKey session) | Done on EserLink |
 | Board-signed testnet transactions | Done (EserLink) |
 | Firmware on the EgeKey board | Builds; not yet run on that board |
-| Web UI (WebSerial) | Not started |
+| Web page at <https://eserchain.org/egekey/>: simulator end-to-end on testnet (tested in headless Chromium) | Done |
+| Web page with the board over WebSerial | Built; not yet tried with the board |
 
 ## Security notes and limitations
 

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EgeKey: post-quantum hardware wallet for Stellar</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>EgeKey <span>post-quantum hardware wallet for Stellar</span></h1>
+      <p>
+        A Soroban smart account that accepts a payment only with <b>two</b> signatures from the device:
+        <b>ML-DSA-44</b> (FIPS 204, post-quantum) and <b>ECDSA</b> from a key inside an NXP SE050 secure element.
+        Runs on Stellar <b>testnet</b>. No board? The simulator signs in this page with the same code.
+      </p>
+    </header>
+
+    <main>
+      <section class="card" id="signer-card">
+        <h2><i>1</i> Signer</h2>
+        <div class="choice">
+          <button id="use-sim">Simulator (in this browser)</button>
+          <button id="use-device">EgeKey over USB</button>
+        </div>
+        <p class="hint" id="device-hint">USB needs Chrome or Edge (WebSerial) and an EgeKey with firmware 0.6 or later.</p>
+        <dl id="signer-info" hidden></dl>
+      </section>
+
+      <section class="card" id="account-card">
+        <h2><i>2</i> Account</h2>
+        <p class="hint" id="account-empty">Choose a signer first.</p>
+        <div id="account-new" hidden>
+          <p>Deploys the account contract with this signer's two public keys and funds it with 20 testnet XLM.</p>
+          <button id="create">Create account</button>
+        </div>
+        <dl id="account-info" hidden></dl>
+        <div class="row" id="account-actions" hidden>
+          <button id="refresh" class="quiet">Refresh balance</button>
+          <button id="forget" class="quiet">Forget this account</button>
+        </div>
+      </section>
+
+      <section class="card" id="send-card">
+        <h2><i>3</i> Send XLM</h2>
+        <form id="send-form">
+          <label>To <input id="to" placeholder="G… or C…" spellcheck="false" required /></label>
+          <label>Amount (XLM) <input id="amount" value="1" inputmode="decimal" required /></label>
+          <button id="send" disabled>Send</button>
+        </form>
+        <p class="hint">
+          The page builds the transaction and hands the device the authorization <i>preimage</i>. The device hashes
+          it itself and shows what it is about to sign, so a compromised computer cannot pass off another payment.
+        </p>
+      </section>
+
+      <section class="card device" id="device-card">
+        <h2>Device screen</h2>
+        <div class="lcd" id="lcd">
+          <div class="bar" id="lcd-title">EgeKey Stellar</div>
+          <div class="lines" id="lcd-lines"><div>waiting for host</div></div>
+          <div class="keys" id="lcd-keys" hidden>
+            <div class="ok">USER: approve</div>
+            <div class="no">hold 1.5 s: reject</div>
+          </div>
+          <div class="count"><div id="lcd-count"></div></div>
+        </div>
+        <div class="row" id="sim-buttons" hidden>
+          <button id="approve">Approve</button>
+          <button id="reject" class="quiet">Reject</button>
+        </div>
+        <p class="hint" id="device-note">
+          Rendered by the device's own decoder (<code>firmware/src/auth_preimage.c</code>), compiled to WebAssembly.
+        </p>
+      </section>
+
+      <section class="card log">
+        <h2>Activity</h2>
+        <ol id="log" reversed></ol>
+      </section>
+    </main>
+
+    <footer>
+      <a href="https://github.com/emresensoy/egekey-stellar">Source on GitHub</a> · Apache-2.0 · Testnet only:
+      keys for the simulator and the fee payer live in this browser's local storage.
+    </footer>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
