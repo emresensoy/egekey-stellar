@@ -1,20 +1,53 @@
-// Signers produce the hybrid signature for a 32-byte Soroban auth payload.
+// Signers produce the hybrid signature for a 32-byte Soroban auth payload:
+// ML-DSA-44 plus ECDSA on the curve of the device's secure-element key
+// (secp256r1 on the EgeKey board, secp256k1 on EserLink).
+//
+// Keys:       { mlDsa44, curve, ecdsa: 65-byte SEC-1 point }
+// Signatures: { mlDsa44, curve, ecdsa: r||s (secp256r1) or r||s||recovery id (secp256k1) }
 //
 // SimSigner keeps keys in a local file so the whole flow can run without the
-// board. SerialSigner talks to an EgeKey over USB-CDC using the line protocol
-// in docs/PROTOCOL.md; there the ML-DSA seed is derived from an SE050 key and
-// the P-256 key never leaves the SE050.
+// board. SerialSigner talks to an EgeKey over USB-CDC (or a raw TCP serial
+// bridge, tools/serial_bridge.py) using the line protocol in docs/PROTOCOL.md;
+// there the ECDSA key never leaves the SE050 and the ML-DSA seed is derived
+// from it with ECDH.
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import net from 'node:net';
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import { p256 } from '@noble/curves/nist.js';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { SerialPort } from 'serialport';
 import { ReadlineParser } from '@serialport/parser-readline';
 import { ML_DSA_CONTEXT, readState, writeState } from './config.js';
 
 export const ML_DSA_44_PK_LEN = 1312;
 export const ML_DSA_44_SIG_LEN = 2420;
-export const P256_PK_LEN = 65;
-export const P256_SIG_LEN = 64;
+export const EC_PK_LEN = 65;
+export const EC_SIG_LEN = 64;
+export const CURVES = { secp256r1: p256, secp256k1 };
+
+/** Device INFO "alg" ("ml-dsa-44+p256" / "ml-dsa-44+secp256k1") to the contract's curve name. */
+export function curveFromAlg(alg) {
+  const name = String(alg).split('+')[1];
+  if (name === 'p256') return 'secp256r1';
+  if (name === 'secp256k1') return 'secp256k1';
+  throw new Error(`unsupported device algorithm ${alg}`);
+}
+
+/**
+ * Soroban's secp256k1 check recovers the public key, so it needs the recovery id,
+ * which the SE050 does not return. Try both and keep the one that gives `pub`.
+ * Returns r || s || recovery id.
+ */
+export function withRecoveryId(rs, payload, pub) {
+  for (const bit of [0, 1]) {
+    const point = secp256k1.Signature.fromBytes(rs, 'compact').addRecoveryBit(bit).recoverPublicKey(payload);
+    if (Buffer.from(point.toBytes(false)).equals(Buffer.from(pub))) {
+      return new Uint8Array([...rs, bit]);
+    }
+  }
+  throw new Error('secp256k1 signature does not match the device public key');
+}
 
 const SIM_STATE = 'sim-device.json';
 
@@ -29,17 +62,19 @@ function expectLen(name, bytes, len) {
 export class SimSigner {
   constructor(state) {
     this.kind = 'simulator';
+    this.curve = state.curve ?? 'secp256r1';
     this.mlDsa = ml_dsa44.keygen(unhex(state.mlDsaSeed));
-    this.p256Secret = unhex(state.p256Secret);
+    this.ecdsaSecret = unhex(state.ecdsaSecret ?? state.p256Secret);
   }
 
-  /** Load the simulator keys, creating them on first use. */
-  static load() {
+  /** Load the simulator keys, creating them (on `curve`) on first use. */
+  static load({ curve = 'secp256r1' } = {}) {
     let state = readState(SIM_STATE);
     if (!state) {
       state = {
+        curve,
         mlDsaSeed: hex(randomBytes(32)),
-        p256Secret: hex(p256.utils.randomSecretKey()),
+        ecdsaSecret: hex(CURVES[curve].utils.randomSecretKey()),
       };
       writeState(SIM_STATE, state);
     }
@@ -47,22 +82,26 @@ export class SimSigner {
   }
 
   async info() {
-    return { fw: 'simulator', alg: 'ml-dsa-44+p256', provisioned: true };
+    const alg = this.curve === 'secp256k1' ? 'secp256k1' : 'p256';
+    return { fw: 'simulator', board: 'simulator', alg: `ml-dsa-44+${alg}`, provisioned: true };
   }
 
   async publicKeys() {
     return {
       mlDsa44: this.mlDsa.publicKey,
-      p256: p256.getPublicKey(this.p256Secret, false),
+      curve: this.curve,
+      ecdsa: CURVES[this.curve].getPublicKey(this.ecdsaSecret, false),
     };
   }
 
   async sign(payload) {
     expectLen('payload', payload, 32);
+    // The payload is already a SHA-256 hash: sign it as the digest, low-S as Soroban requires.
+    const rs = CURVES[this.curve].sign(payload, this.ecdsaSecret, { prehash: false, lowS: true, format: 'compact' });
     return {
       mlDsa44: ml_dsa44.sign(payload, this.mlDsa.secretKey, { context: ML_DSA_CONTEXT }),
-      // The payload is already a SHA-256 hash: sign it as the digest, low-S as Soroban requires.
-      p256: p256.sign(payload, this.p256Secret, { prehash: false, lowS: true, format: 'compact' }),
+      curve: this.curve,
+      ecdsa: this.curve === 'secp256k1' ? withRecoveryId(rs, payload, (await this.publicKeys()).ecdsa) : rs,
     };
   }
 
@@ -70,19 +109,31 @@ export class SimSigner {
 }
 
 export class SerialSigner {
-  constructor(port, parser) {
+  /** `port` needs write(); `closePort` releases it. */
+  constructor(port, parser, closePort = () => new Promise((ok) => port.close(() => ok()))) {
     this.kind = 'egekey';
     this.port = port;
     this.parser = parser;
+    this.closePort = closePort;
     this.queue = Promise.resolve();
   }
 
   static async open(path) {
     const port = new SerialPort({ path, baudRate: 115200, autoOpen: false });
     await new Promise((ok, fail) => port.open((err) => (err ? fail(err) : ok())));
-    port.set({ dtr: true, rts: false });
+    // Modem lines are a hint for USB CDC; ptys and network bridges have none, so ignore failures.
+    port.set({ dtr: true, rts: false }, () => {});
     const parser = port.pipe(new ReadlineParser({ delimiter: '\n' }));
     return new SerialSigner(port, parser);
+  }
+
+  /** Raw byte stream over TCP, e.g. tools/serial_bridge.py on the PC the board is plugged into. */
+  static async openTcp(host, port) {
+    const sock = net.connect({ host, port });
+    await once(sock, 'connect');
+    sock.setNoDelay(true);
+    const parser = sock.pipe(new ReadlineParser({ delimiter: '\n' }));
+    return new SerialSigner(sock, parser, async () => sock.destroy());
   }
 
   /** Send one command and wait for its OK/ERR line. Lines starting with '#' are progress notes. */
@@ -113,20 +164,28 @@ export class SerialSigner {
   }
 
   async publicKeys() {
-    const [ml, p] = (await this.command('PUBKEY', { timeoutMs: 15000 })).split(' ');
-    return {
-      mlDsa44: expectLen('ML-DSA-44 public key', unhex(ml), ML_DSA_44_PK_LEN),
-      p256: expectLen('P-256 public key', unhex(p), P256_PK_LEN),
-    };
+    if (!this.keys) {
+      const curve = curveFromAlg((await this.info()).alg);
+      const [ml, ec] = (await this.command('PUBKEY', { timeoutMs: 15000 })).split(' ');
+      this.keys = {
+        mlDsa44: expectLen('ML-DSA-44 public key', unhex(ml), ML_DSA_44_PK_LEN),
+        curve,
+        ecdsa: expectLen('ECDSA public key', unhex(ec), EC_PK_LEN),
+      };
+    }
+    return this.keys;
   }
 
   /** Blocks until the user presses the button on the device (or it times out). */
   async sign(payload, { onNote } = {}) {
     expectLen('payload', payload, 32);
-    const [ml, p] = (await this.command(`SIGN ${hex(payload)}`, { timeoutMs: 65000, onNote })).split(' ');
+    const keys = await this.publicKeys();
+    const [ml, ec] = (await this.command(`SIGN ${hex(payload)}`, { timeoutMs: 65000, onNote })).split(' ');
+    const rs = expectLen('ECDSA signature', unhex(ec), EC_SIG_LEN);
     return {
       mlDsa44: expectLen('ML-DSA-44 signature', unhex(ml), ML_DSA_44_SIG_LEN),
-      p256: expectLen('P-256 signature', unhex(p), P256_SIG_LEN),
+      curve: keys.curve,
+      ecdsa: keys.curve === 'secp256k1' ? withRecoveryId(rs, payload, keys.ecdsa) : rs,
     };
   }
 
@@ -141,12 +200,16 @@ export class SerialSigner {
   }
 
   async close() {
-    await new Promise((ok) => this.port.close(() => ok()));
+    await this.closePort();
   }
 }
 
-/** `device` is "sim" or a serial port path such as /dev/ttyACM0 or COM5. */
+/** `device` is "sim", a serial port path such as /dev/ttyACM0 or COM5, or tcp://host:port. */
 export async function openSigner(device) {
   if (!device || device === 'sim') return SimSigner.load();
+  if (device.startsWith('tcp://')) {
+    const url = new URL(device);
+    return SerialSigner.openTcp(url.hostname, Number(url.port));
+  }
   return SerialSigner.open(device);
 }

@@ -674,6 +674,7 @@ dependencies = [
 name = "egekey-account"
 version = "0.1.0"
 dependencies = [
+ "k256",
  "ml-dsa",
  "p256",
  "soroban-sdk",
@@ -1129,7 +1130,9 @@ dependencies = [
  "cfg-if",
  "ecdsa",
  "elliptic-curve",
+ "once_cell",
  "sha2",
+ "signature 2.2.0",
 ]
 
 [[package]]

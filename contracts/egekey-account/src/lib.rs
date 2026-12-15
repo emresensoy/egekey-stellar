@@ -4,9 +4,10 @@
 //! signature payload carries two signatures from the same EgeKey device:
 //!
 //! * ML-DSA-44 (FIPS 204, post-quantum), computed on the ESP32-S3, and
-//! * ECDSA secp256r1 (classical), computed inside the NXP SE050 secure element.
+//! * ECDSA on secp256r1 or secp256k1 (classical), computed inside the NXP
+//!   SE050 secure element. The curve depends on the key the board holds.
 //!
-//! Both must verify. A quantum attacker who can forge P-256 still has to
+//! Both must verify. A quantum attacker who can forge ECDSA still has to
 //! break ML-DSA, and a flaw in the young ML-DSA implementation still leaves
 //! the secure-element key in the way. This is the hybrid model recommended
 //! for the post-quantum transition.
@@ -26,14 +27,31 @@ pub const ML_DSA_CONTEXT: &[u8] = b"egekey/stellar/v1";
 const INSTANCE_TTL_EXTEND_TO: u32 = 518_400;
 const INSTANCE_TTL_THRESHOLD: u32 = INSTANCE_TTL_EXTEND_TO - 17_280;
 
+/// Classical public key held in the SE050, SEC-1 uncompressed (0x04 || X || Y).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClassicKey {
+    Secp256r1(BytesN<65>),
+    Secp256k1(BytesN<65>),
+}
+
+/// Classical ECDSA signature with the 32-byte payload as the digest, low-S.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClassicSignature {
+    /// r || s
+    Secp256r1(BytesN<64>),
+    /// r || s || recovery id (0..=3)
+    Secp256k1(BytesN<65>),
+}
+
 /// Public keys of the EgeKey that controls this account.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Signers {
     /// FIPS 204 encoded ML-DSA-44 verifying key.
     pub ml_dsa_44: BytesN<1312>,
-    /// SEC-1 uncompressed secp256r1 public key (0x04 || X || Y).
-    pub p256: BytesN<65>,
+    pub classic: ClassicKey,
 }
 
 /// The signature value passed to `__check_auth`.
@@ -42,8 +60,7 @@ pub struct Signers {
 pub struct HybridSignature {
     /// FIPS 204 encoded ML-DSA-44 signature over the 32-byte payload.
     pub ml_dsa_44: BytesN<2420>,
-    /// ECDSA (r || s, low-S) with the 32-byte payload as the digest.
-    pub p256: BytesN<64>,
+    pub classic: ClassicSignature,
 }
 
 #[contracttype]
@@ -56,7 +73,11 @@ enum DataKey {
 #[repr(u32)]
 pub enum Error {
     NotInitialized = 1,
-    InvalidP256Key = 2,
+    InvalidClassicKey = 2,
+    /// The signature's curve differs from the stored key's curve.
+    CurveMismatch = 3,
+    InvalidRecoveryId = 4,
+    BadSignature = 5,
 }
 
 /// Emitted when the account's keys change.
@@ -116,7 +137,24 @@ impl CustomAccountInterface for EgeKeyAccount {
             &signature.ml_dsa_44,
             &Bytes::from_slice(&env, ML_DSA_CONTEXT),
         );
-        crypto.secp256r1_verify(&signers.p256, &signature_payload, &signature.p256);
+        match (&signers.classic, &signature.classic) {
+            (ClassicKey::Secp256r1(key), ClassicSignature::Secp256r1(sig)) => {
+                crypto.secp256r1_verify(key, &signature_payload, sig);
+            }
+            (ClassicKey::Secp256k1(key), ClassicSignature::Secp256k1(sig)) => {
+                let raw = sig.to_array();
+                let recovery_id = raw[64] as u32;
+                if recovery_id > 3 {
+                    return Err(Error::InvalidRecoveryId);
+                }
+                let rs = BytesN::from_array(&env, raw[..64].try_into().unwrap());
+                // Traps on a high-S or malformed signature.
+                if crypto.secp256k1_recover(&signature_payload, &rs, recovery_id) != *key {
+                    return Err(Error::BadSignature);
+                }
+            }
+            _ => return Err(Error::CurveMismatch),
+        }
 
         env.storage()
             .instance()
@@ -128,8 +166,11 @@ impl CustomAccountInterface for EgeKeyAccount {
 fn store_signers(env: &Env, signers: &Signers) -> Result<(), Error> {
     // Reject compressed or malformed encodings early instead of locking the
     // account with a key that can never verify.
-    if signers.p256.get(0) != Some(0x04) {
-        return Err(Error::InvalidP256Key);
+    let key = match &signers.classic {
+        ClassicKey::Secp256r1(k) | ClassicKey::Secp256k1(k) => k,
+    };
+    if key.get(0) != Some(0x04) {
+        return Err(Error::InvalidClassicKey);
     }
     env.storage().instance().set(&DataKey::Signers, signers);
     env.storage()

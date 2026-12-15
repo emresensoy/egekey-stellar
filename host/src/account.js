@@ -29,15 +29,25 @@ export const nativeSac = () => Asset.native().contractId(NETWORK.passphrase);
 export const txLink = (h) => `${NETWORK.explorer}/tx/${h}`;
 export const contractLink = (id) => `${NETWORK.explorer}/contract/${id}`;
 
-/** ScVal for the contract's `Signers` struct (a map with sorted symbol keys). */
-export function signersScVal({ mlDsa44, p256 }) {
+const CURVE_VARIANT = { secp256r1: 'Secp256r1', secp256k1: 'Secp256k1' };
+
+/**
+ * ScVal for the contract's `Signers` / `HybridSignature` structs: a map with sorted
+ * symbol keys, where `classic` is the ClassicKey / ClassicSignature enum
+ * (a vec of the variant symbol and its bytes).
+ */
+export function signersScVal({ mlDsa44, curve, ecdsa }) {
+  const variant = CURVE_VARIANT[curve];
+  if (!variant) throw new Error(`unsupported curve ${curve}`);
   return xdr.ScVal.scvMap([
+    new xdr.ScMapEntry({
+      key: xdr.ScVal.scvSymbol('classic'),
+      val: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(variant), xdr.ScVal.scvBytes(Buffer.from(ecdsa))]),
+    }),
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('ml_dsa_44'), val: xdr.ScVal.scvBytes(Buffer.from(mlDsa44)) }),
-    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('p256'), val: xdr.ScVal.scvBytes(Buffer.from(p256)) }),
   ]);
 }
 
-/** ScVal for the contract's `HybridSignature` struct. */
 export const hybridSignatureScVal = signersScVal;
 
 /** A classic G-account that pays fees. It has no power over the EgeKey account. */
@@ -109,7 +119,8 @@ export async function deployAccount(feePayer, signer) {
     contractId: Address.fromScVal(deploy.result).toString(),
     wasmHash: wasmHash.toString('hex'),
     device: signer.kind,
-    p256: Buffer.from(keys.p256).toString('hex'),
+    curve: keys.curve,
+    ecdsa: Buffer.from(keys.ecdsa).toString('hex'),
     uploadTx,
     deployTx: deploy.hash,
   };

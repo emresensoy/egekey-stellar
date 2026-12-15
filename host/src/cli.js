@@ -20,7 +20,7 @@ import {
 
 const program = new Command()
   .name('egekey')
-  .description('Hybrid ML-DSA-44 + P-256 hardware wallet for Stellar smart accounts')
+  .description('Hybrid ML-DSA-44 + ECDSA hardware wallet for Stellar smart accounts')
   .option('-d, --device <port>', 'serial port of the EgeKey (e.g. /dev/ttyACM0, COM5), or "sim"', process.env.EGEKEY_DEVICE ?? 'sim');
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -57,7 +57,7 @@ program
       console.log(await signer.info());
       const keys = await signer.publicKeys();
       console.log(`ML-DSA-44 pk (${keys.mlDsa44.length} B): ${short(hex(keys.mlDsa44))}`);
-      console.log(`P-256 pk     (${keys.p256.length} B): ${hex(keys.p256)}`);
+      console.log(`${keys.curve} pk (${keys.ecdsa.length} B): ${hex(keys.ecdsa)}`);
     }),
   );
 
@@ -122,7 +122,7 @@ program
       const fund = await fundAccount(feePayer, state.contractId, '10');
       console.log(`  funded 10 XLM ${txLink(fund.hash)}`);
       const res = await sendXlm(feePayer, signer, state.contractId, feePayer.publicKey(), '2.5', hooks(signer));
-      console.log(`  sent 2.5 XLM with ML-DSA-44 + P-256 auth ${txLink(res.hash)}`);
+      console.log(`  sent 2.5 XLM with ML-DSA-44 + ECDSA auth ${txLink(res.hash)}`);
       console.log(`balance   ${await xlmBalance(state.contractId)} XLM`);
     }),
   );
@@ -136,7 +136,8 @@ program
     console.log(`network  ${NETWORK.passphrase}`);
     console.log(`account  ${state.contractId}`);
     console.log(`device   ${state.device}`);
-    console.log(`p256     ${hex(signers.p256)}`);
+    const [curve, key] = signers.classic;
+    console.log(`classic  ${curve.toLowerCase()} ${hex(key)}`);
     console.log(`ml-dsa   ${short(hex(signers.ml_dsa_44))}`);
     console.log(`balance  ${await xlmBalance(state.contractId)} XLM`);
   });
