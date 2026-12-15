@@ -23,9 +23,11 @@ prints a stellar.expert link for each transaction.
   `docs/PROTOCOL.md`). `src/account.js` holds the Stellar operations.
 - `firmware`: PlatformIO project, envs `egekey` (ESP32-S3 + SE050E2) and
   `eserlink` (ESP32-S3 + SE050C1 + ST7735). Pins in `src/board.h`. The wallet
-  key is P-256 at SE050 object `0x53544C01`.
+  key is P-256 at SE050 object `0x53544C01`; the ECKey session's auth object
+  is `0x53544C02`, its host key in NVS namespace `stl`.
   `lib/` holds vendored third-party code. Do not edit it, except
-  `lib/se05x_nano/port/`. `flash-remote.sh` flashes through
+  `lib/se05x_nano/port/` (two marked patches in NXP files are listed in the
+  README). `flash-remote.sh` flashes through
   `tools/serial_bridge.py`.
 - `hardware`: KiCad schematic.
 

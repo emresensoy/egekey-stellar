@@ -129,9 +129,13 @@ smStatus_t Se05x_API_SessionOpen(pSe05xSession_t session_ctx)
 
 #elif defined(WITH_ECKEY_SESSION)
 
-    ret = Se05x_API_ECKey_CreateSession(session_ctx);
-    if (ret == SM_OK) {
-        SMLOG_I("Created ECKey Session\n");
+    /* EgeKey: without a host authentication key (before provisioning) the
+     * session stays plain; the caller decides what a plain session may do. */
+    if (session_ctx->pEc_auth_key != NULL) {
+        ret = Se05x_API_ECKey_CreateSession(session_ctx);
+        if (ret == SM_OK) {
+            SMLOG_I("Created ECKey Session\n");
+        }
     }
 
 #elif defined(WITH_ECKEY_SCP03_SESSION)

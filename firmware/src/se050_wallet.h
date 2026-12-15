@@ -26,6 +26,8 @@ typedef enum {
     SE_ERR_NOT_PROVISIONED,  /* key missing */
     SE_ERR_ALREADY_PROVISIONED,
     SE_ERR_BAD_RESPONSE,     /* unexpected data from the SE050 */
+    SE_ERR_AUTH_ORPHANED,    /* the SE050 has our auth object but this ESP32 lost its key */
+    SE_ERR_STORAGE,          /* NVS or host key generation failed */
 } se_status_t;
 
 const char *se_status_str(se_status_t st);
@@ -34,13 +36,22 @@ const char *se_status_str(se_status_t st);
 ecdsa_curve_t se_curve(void);
 const char *se_curve_name(void);
 
-/* Open the session (once). */
+/* Open the session (once). With a host authentication key in NVS it is an
+ * ECKey session: every APDU after it is encrypted and MACed, with keys from
+ * an ECDH between a fresh host key and the SE050's own key agreement key.
+ * Without one (before PROVISION) it is plain, and the wallet refuses to use
+ * the wallet key in it. */
 se_status_t se_open(void);
 
-/* True when the wallet key exists. */
+/* "eckey" or "plain". */
+const char *se_session_name(void);
+
+/* True when the session is an ECKey session and the wallet key exists. */
 bool se_is_provisioned(void);
 
-/* Generate the wallet key on chip (fails if it already exists). */
+/* Create whatever is missing: the host authentication key (ESP32 NVS) and
+ * its SE050 auth object, then, inside the ECKey session, the wallet key,
+ * generated on chip. Fails if everything already exists. */
 se_status_t se_provision(void);
 
 /* SEC-1 uncompressed public key, 0x04 || X || Y. */

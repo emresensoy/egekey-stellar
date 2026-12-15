@@ -1,12 +1,31 @@
 {
   "name": "se05x_nano",
   "version": "0.0.0+26d55b4",
-  "description": "NXP Plug & Trust nano package (apdu + T=1 over I2C), vendored, with an EgeKey ESP32-S3 port",
+  "description": "NXP Plug & Trust nano package (apdu, ECKey session, T=1 over I2C), vendored, with an EgeKey ESP32-S3 port",
   "license": "Apache-2.0",
-  "frameworks": ["arduino"],
+  "frameworks": [
+    "arduino"
+  ],
   "build": {
-    "srcFilter": ["+<apdu/*.c>", "+<t1oi2c/*.c>", "+<port/*.c>", "+<port/*.cpp>"],
-    "flags": ["-DT1oI2C", "-DT1oI2C_UM11225", "-Iapdu", "-It1oi2c", "-Iport"],
+    "srcFilter": [
+      "+<apdu/*.c>",
+      "+<apdu/scp03/*.c>",
+      "+<apdu/eckey/*.c>",
+      "+<t1oi2c/*.c>",
+      "+<port/*.c>",
+      "+<port/*.cpp>"
+    ],
+    "flags": [
+      "-DT1oI2C",
+      "-DT1oI2C_UM11225",
+      "-DWITH_ECKEY_SESSION",
+      "-DECKEY_AUTH_OBJECT_ID=0x53544C02u",
+      "-Iapdu",
+      "-Iapdu/scp03",
+      "-Iapdu/eckey",
+      "-It1oi2c",
+      "-Iport"
+    ],
     "includeDir": "port"
   }
 }

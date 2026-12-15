@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include <mbedtls/platform_util.h>
+#include <nvs.h>
 #include <psa/crypto.h>
 
 #include "se05x_APDU_apis.h"
@@ -30,6 +31,12 @@ static const uint8_t ECDH_POINT_SECP256K1[65] = {
  * touched. PROVISION generates the key on chip. P-256 by default; build with
  * -DWALLET_SECP256K1 for a secp256k1 key instead. */
 #define OBJ_WALLET_KEY 0x53544C01u
+/* ECKey session authentication object: the public half of the host key.
+ * Must match ECKEY_AUTH_OBJECT_ID in lib/se05x_nano/library.json. */
+#define OBJ_AUTH_KEY 0x53544C02u
+/* The host key's private half: this firmware's own NVS namespace. */
+#define NVS_NAMESPACE "stl"
+#define NVS_AUTH_KEY "eckey_auth"
 #if defined(WALLET_SECP256K1)
 #define WALLET_CURVE ECDSA_SECP256K1
 #define WALLET_SE_CURVE kSE05x_ECCurve_Secp256k1
@@ -42,6 +49,82 @@ static const char SEED_DOMAIN[] = "egekey/stellar/ml-dsa-44/v1";
 
 static Se05xSession_t s_session;
 static bool s_open = false;
+static bool s_secure = false;
+
+/* PKCS#8 DER of a P-256 key pair, as the nano package's mbedtls backend
+ * parses it: prefix || d (32) || middle || Q (65). */
+static const uint8_t PKCS8_PREFIX[] = {0x30, 0x81, 0x87, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86,
+    0x48, 0xCE, 0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x04, 0x6D, 0x30,
+    0x6B, 0x02, 0x01, 0x01, 0x04, 0x20};
+static const uint8_t PKCS8_MIDDLE[] = {0xA1, 0x44, 0x03, 0x42, 0x00};
+#define PKCS8_LEN (sizeof(PKCS8_PREFIX) + 32 + sizeof(PKCS8_MIDDLE) + 65)
+static uint8_t s_auth_der[PKCS8_LEN];
+
+/* Stored in NVS: d || Q. */
+typedef struct {
+    uint8_t d[32];
+    uint8_t q[65];
+} host_key_t;
+
+static bool load_host_key(host_key_t *key)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) {
+        return false;
+    }
+    size_t len = sizeof(*key);
+    bool ok = nvs_get_blob(h, NVS_AUTH_KEY, key, &len) == ESP_OK && len == sizeof(*key);
+    nvs_close(h);
+    return ok;
+}
+
+static bool save_host_key(const host_key_t *key)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) {
+        return false;
+    }
+    bool ok = nvs_set_blob(h, NVS_AUTH_KEY, key, sizeof(*key)) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+static bool generate_host_key(host_key_t *key)
+{
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&attr, 256);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_EXPORT);
+    psa_key_id_t id = 0;
+    if (psa_generate_key(&attr, &id) != PSA_SUCCESS) {
+        return false;
+    }
+    size_t d_len = 0, q_len = 0;
+    bool ok = psa_export_key(id, key->d, sizeof(key->d), &d_len) == PSA_SUCCESS && d_len == 32 &&
+              psa_export_public_key(id, key->q, sizeof(key->q), &q_len) == PSA_SUCCESS && q_len == 65;
+    psa_destroy_key(id);
+    return ok;
+}
+
+static void erase_host_key(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_erase_key(h, NVS_AUTH_KEY);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+static void close_session(void)
+{
+    if (s_open) {
+        Se05x_API_SessionClose(&s_session);
+    }
+    memset(&s_session, 0, sizeof(s_session));
+    s_open = false;
+    s_secure = false;
+}
 
 const char *se_status_str(se_status_t st)
 {
@@ -56,6 +139,10 @@ const char *se_status_str(se_status_t st)
         return "already provisioned";
     case SE_ERR_BAD_RESPONSE:
         return "se050 bad response";
+    case SE_ERR_AUTH_ORPHANED:
+        return "se050 auth object 0x53544C02 exists but this device has no host key";
+    case SE_ERR_STORAGE:
+        return "host key storage";
     }
     return "unknown";
 }
@@ -76,11 +163,36 @@ se_status_t se_open(void)
         return SE_OK;
     }
     memset(&s_session, 0, sizeof(s_session));
-    if (Se05x_API_SessionOpen(&s_session) != SM_OK) {
+    host_key_t key;
+    bool have_key = load_host_key(&key);
+    if (have_key) {
+        uint8_t *p = s_auth_der;
+        memcpy(p, PKCS8_PREFIX, sizeof(PKCS8_PREFIX));
+        p += sizeof(PKCS8_PREFIX);
+        memcpy(p, key.d, 32);
+        p += 32;
+        memcpy(p, PKCS8_MIDDLE, sizeof(PKCS8_MIDDLE));
+        p += sizeof(PKCS8_MIDDLE);
+        memcpy(p, key.q, 65);
+        s_session.pEc_auth_key = s_auth_der;
+        s_session.ec_auth_key_len = sizeof(s_auth_der);
+    }
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    /* With a host key, a failed ECKey session is an error, never a silent
+     * fall back to a plain one. */
+    smStatus_t sm = Se05x_API_SessionOpen(&s_session);
+    if (sm != SM_OK || (have_key && s_session.ecKey_session != 1)) {
+        close_session();
         return SE_ERR_IO;
     }
     s_open = true;
+    s_secure = have_key;
     return SE_OK;
+}
+
+const char *se_session_name(void)
+{
+    return s_open && s_secure ? "eckey" : "plain";
 }
 
 static bool exists(uint32_t id)
@@ -91,7 +203,52 @@ static bool exists(uint32_t id)
 
 bool se_is_provisioned(void)
 {
-    return se_open() == SE_OK && exists(OBJ_WALLET_KEY);
+    return se_open() == SE_OK && s_secure && exists(OBJ_WALLET_KEY);
+}
+
+/* In a plain session: create the host key and the auth object, then reopen
+ * as an ECKey session. The auth object holds only a public key, so writing it
+ * in the clear gives nothing away. */
+static se_status_t provision_auth(void)
+{
+    if (exists(OBJ_AUTH_KEY)) {
+        return SE_ERR_AUTH_ORPHANED;
+    }
+    host_key_t key;
+    if (!generate_host_key(&key)) {
+        return SE_ERR_STORAGE;
+    }
+    /* Same policy as NXP's provisioning example: deletable, so a lost host
+     * key can be recovered from. It guards no wallet key by itself. */
+    uint32_t rule = POLICY_OBJ_ALLOW_DELETE;
+    uint8_t policy_buf[9] = {8, 0, 0, 0, 0, (uint8_t)(rule >> 24), (uint8_t)(rule >> 16), (uint8_t)(rule >> 8),
+        (uint8_t)rule};
+    Se05xPolicy_t policy = {policy_buf, sizeof(policy_buf)};
+    se_status_t st = SE_OK;
+    if (Se05x_API_WriteECKey(&s_session, &policy, 0, OBJ_AUTH_KEY, kSE05x_ECCurve_NIST_P256, NULL, 0, key.q, 65,
+            (SE05x_INS_t)kSE05x_AttestationType_AUTH, kSE05x_KeyPart_Public) != SM_OK) {
+        st = SE_ERR_IO;
+    } else if (!save_host_key(&key)) {
+        Se05x_API_DeleteSecureObject(&s_session, OBJ_AUTH_KEY);  /* undo: no orphan */
+        st = SE_ERR_STORAGE;
+    }
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    if (st != SE_OK) {
+        return st;
+    }
+    close_session();
+    st = se_open();
+    if (st == SE_OK && s_secure) {
+        return SE_OK;
+    }
+    /* The ECKey session did not come up: undo, so the board is as before
+     * (plain session, no auth object, no host key). */
+    close_session();
+    erase_host_key();
+    if (se_open() == SE_OK) {
+        Se05x_API_DeleteSecureObject(&s_session, OBJ_AUTH_KEY);
+    }
+    return SE_ERR_IO;
 }
 
 se_status_t se_provision(void)
@@ -100,8 +257,18 @@ se_status_t se_provision(void)
     if (st != SE_OK) {
         return st;
     }
+    bool created_auth = false;
+    if (!s_secure) {
+        st = provision_auth();
+        if (st != SE_OK) {
+            return st;
+        }
+        created_auth = true;
+    }
     if (exists(OBJ_WALLET_KEY)) {
-        return SE_ERR_ALREADY_PROVISIONED;
+        /* A wallet key from before ECKey sessions: it stays, now used only
+         * inside the encrypted session. */
+        return created_auth ? SE_OK : SE_ERR_ALREADY_PROVISIONED;
     }
     /* No private key or value: the SE050 generates the key pair internally,
      * and EC private keys cannot be read back out of the chip. */

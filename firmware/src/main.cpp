@@ -27,7 +27,7 @@
 // ML-DSA-44 signing needs more stack than the default 8 KB loop task.
 SET_LOOP_TASK_STACK_SIZE(64 * 1024);
 
-static const char FW_VERSION[] = "0.6.0";
+static const char FW_VERSION[] = "0.7.0";
 static const uint8_t ML_DSA_CONTEXT[] = "egekey/stellar/v1";
 static const size_t ML_DSA_CONTEXT_LEN = sizeof(ML_DSA_CONTEXT) - 1;
 
@@ -208,8 +208,9 @@ static se_status_t load_mldsa_keys(uint8_t seed[32])
 static void cmd_info()
 {
     bool provisioned = se_is_provisioned();
-    Serial.printf("OK {\"fw\":\"%s\",\"board\":\"%s\",\"alg\":\"ml-dsa-44+%s\",\"provisioned\":%s,\"se050\":\"%s\",\"button\":%s}\n",
+    Serial.printf("OK {\"fw\":\"%s\",\"board\":\"%s\",\"alg\":\"ml-dsa-44+%s\",\"provisioned\":%s,\"se050\":\"%s\",\"session\":\"%s\",\"button\":%s}\n",
         FW_VERSION, BOARD_NAME, se_curve_name(), provisioned ? "true" : "false", se_status_str(se_open()),
+        se_session_name(),
         digitalRead(PIN_BUTTON) == LOW ? "\"pressed\"" : "\"released\"");
 }
 
@@ -305,8 +306,12 @@ static void cmd_provision()
     if (se_is_provisioned()) {
         return reply_err(se_status_str(SE_ERR_ALREADY_PROVISIONED));
     }
-    const char *lines[] = {"create the wallet key", "in the SE050", "(P-256, 0x53544C01)"};
-    if (!require_touch("PROVISION", lines, 3)) {
+    // Before the first ECKey session: host key + auth object, then the wallet
+    // key if it is missing (an older wallet key is kept).
+    bool secure = strcmp(se_session_name(), "eckey") == 0;
+    const char *lines[] = {secure ? "create the wallet key" : "set up the encrypted", secure ? "in the SE050" : "SE050 session",
+        secure ? "(P-256, 0x53544C01)" : "(auth key 0x53544C02)", secure ? "" : "+ wallet key if none"};
+    if (!require_touch("PROVISION", lines, 4)) {
         schedule_idle();
         return;
     }
@@ -318,7 +323,7 @@ static void cmd_provision()
         display_result("SE050 error", false);
         return reply_err(se_status_str(st));
     }
-    display_result("key created", true);
+    display_result(secure ? "key created" : "session secured", true);
     s_pk_ready = false;
     Serial.println("OK provisioned");
 }

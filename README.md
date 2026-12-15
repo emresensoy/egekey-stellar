@@ -130,8 +130,10 @@ Two PlatformIO environments share the code; pins are in `firmware/src/board.h`.
 | `egekey` | EgeKey: ESP32-S3-MINI-1-N8, SE050E2 | button + LED |
 | `eserlink` | EserLink: ESP32-S3-WROOM-1-N16R8, SE050C1 | USER button, WS2812B, ST7735 128x160 display showing the request |
 
-On both, `provision` makes the SE050 generate a P-256 key at `0x53544C01`;
-the firmware touches no other SE050 object.
+On both, `provision` sets up an encrypted ECKey session to the SE050 (auth
+object `0x53544C02`, host key in the ESP32's NVS) and makes the SE050
+generate a P-256 wallet key at `0x53544C01`. The firmware touches no other
+SE050 object.
 
 ```bash
 cd firmware
@@ -168,6 +170,7 @@ button-approved on the device:
 | Account `CDLK4V7UM252BJNVGPBV3S43LZ36MFMDK2HHVSEEYIFN77GNJRNUSBFX` (ML-DSA-44 + secp256r1 keys from the board) | [contract](https://stellar.expert/explorer/testnet/contract/CDLK4V7UM252BJNVGPBV3S43LZ36MFMDK2HHVSEEYIFN77GNJRNUSBFX) · [deploy](https://stellar.expert/explorer/testnet/tx/eba276f0eb0e63c8827ca616424d66e896352e1006be7c030da8bfe83c3436e7) · [fund](https://stellar.expert/explorer/testnet/tx/c1f200beca837f4082d4560c6a285211642bebc5bf30300d8c9e632aad573a1d) |
 | 1 XLM transfer, hybrid signature from the board (firmware 0.5.0, 184 ms on device) | [8b9e63fb…](https://stellar.expert/explorer/testnet/tx/8b9e63fb5f4c7a24375ed35d091b9fb99e2fc162b40f40b506001297fc74da84) |
 | 1 XLM transfer; the board decoded the preimage and showed `send 1.0000000 XLM` and the destination before the press (firmware 0.6.0) | [f8cc46f6…](https://stellar.expert/explorer/testnet/tx/f8cc46f6b66bce0082efeec4d0409c81c5e5518ccdb2f37022af7e182cdb5da2) |
+| 1 XLM transfer with the SE050 in an encrypted ECKey session (firmware 0.7.0, 475 ms on device) | [5e662905…](https://stellar.expert/explorer/testnet/tx/5e6629053ed49858bc2666059577636ee57154ec7498085c7baf48ee585eebb0) |
 
 The transactions in the first table were signed by the **software simulator**. An earlier,
 P-256-only version of the contract is also on testnet (upload
@@ -183,6 +186,7 @@ transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375
 | Firmware: builds for both boards; ML-DSA port and DER→low-S checked on the PC against independent implementations | Done |
 | Firmware on the EserLink board: SE050 key generation, ECDH seed, display, button, on-device ML-DSA KAT | Done (2026-12-15, over the network bridge) |
 | On-device decoding of the auth preimage (network, amount, destination) | Done; checked against the SDK and fuzzed under ASan |
+| Encrypted ESP32–SE050 link (ECKey session) | Done on EserLink |
 | Board-signed testnet transactions | Done (EserLink) |
 | Firmware on the EgeKey board | Builds; not yet run on that board |
 | Web UI (WebSerial) | Not started |
@@ -195,10 +199,12 @@ transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375
   For other contract calls it shows only the function and the contract (the
   arguments and nested calls are flagged in red, not shown). The EgeKey board
   has no display: there the button press is a blind approval.
-- **The I2C bus between the ESP32-S3 and the SE050 is not encrypted yet.** The
-  SE050 supports PlatformSCP03, but it is not enabled. Until it is, someone
-  with physical access and a probe on the bus could capture the derived
-  ML-DSA seed while the device signs. Enabling SCP03 is the next firmware step.
+- **The I2C bus is encrypted, but its key lives in the ESP32 flash.** The
+  firmware talks to the SE050 only in an ECKey session (AES + CMAC, session
+  keys from ECDH with the SE050), so a probe on the bus does not see the
+  ML-DSA seed. The host key that opens the session is in NVS; with flash
+  encryption off, someone who can read the flash can open a session
+  themselves. The SE050 platform SCP03 keys are not rotated.
 - **ESP32-S3 flash encryption and secure boot are off** in this build. The
   flash holds no keys, but someone with physical access could replace the
   firmware.
@@ -209,7 +215,7 @@ transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375
 ## Third-party code
 
 - [`mldsa-native`](https://github.com/pq-code-package/mldsa-native) v2.1.0 (Apache-2.0 / ISC / MIT), vendored in `firmware/lib/mldsa_native`.
-- NXP [Plug & Trust nano package](https://github.com/NXPPlugNTrust/nano-package) (Apache-2.0), vendored in `firmware/lib/se05x_nano`. The ESP32-S3 port in `port/` is new.
+- NXP [Plug & Trust nano package](https://github.com/NXPPlugNTrust/nano-package) (Apache-2.0) at 26d55b4, vendored in `firmware/lib/se05x_nano` with its ECKey session code. New: the ESP32-S3 port in `port/`, including a PSA Crypto backend for the session (`port/se05x_scp03_crypto_psa.c`; Arduino-ESP32 3.x ships mbedtls 4, which NXP's mbedtls backend does not build against). Two marked changes to NXP files: the auth object ID comes from the build flags, and the session stays plain until a host key is set.
 - [`@stellar/stellar-sdk`](https://github.com/stellar/js-stellar-sdk), [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum), [`@noble/curves`](https://github.com/paulmillr/noble-curves).
 
 ## License

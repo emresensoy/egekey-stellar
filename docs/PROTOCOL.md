@@ -17,10 +17,10 @@ previous one has arrived.
 
 | Command | Result after `OK` | Touch | Notes |
 |---|---|---|---|
-| `INFO` | `{"fw":"0.5.0","board":"eserlink","alg":"ml-dsa-44+p256","provisioned":true,"se050":"ok","button":"released"}` | no | `alg` names the ECDSA curve: `p256` (default build) or `secp256k1` (`-DWALLET_SECP256K1`) |
+| `INFO` | `{"fw":"0.7.0","board":"eserlink","alg":"ml-dsa-44+p256","provisioned":true,"se050":"ok","session":"eckey","button":"released"}` | no | `alg` names the ECDSA curve: `p256` (default build) or `secp256k1` (`-DWALLET_SECP256K1`). `session` is `eckey` (encrypted) or `plain`; `provisioned` is true only with `eckey` and the wallet key present |
 | `PUBKEY` | `<ml-dsa-44 public key, 1312 B hex> <ECDSA public key, 65 B hex>` | no | ECDSA key is SEC-1 uncompressed (`04‖X‖Y`) |
 | `SIGN <preimage>` | `<ml-dsa-44 signature, 2420 B hex> <ECDSA r‖s, 64 B hex>` | yes | `preimage` is the `HashIdPreimage` XDR of the auth entry in hex, 33 to 4096 bytes. The device signs its SHA-256 |
-| `PROVISION` | `provisioned` | yes | Once. `ERR already provisioned` afterwards |
+| `PROVISION` | `provisioned` | yes | Creates what is missing: the ECKey session's host key and auth object, then the wallet key (see "SE050 session"). `ERR already provisioned` when nothing is missing |
 | `KAT` | `<sha256(pk) hex> <sha256(sig) hex>` | no | Fixed test vector, see below |
 | `BOOTLOADER` | `rebooting into download mode` | no | Reboots into the ROM serial downloader, for flashing without the BOOT button |
 
@@ -95,6 +95,34 @@ wallet key can compute `x`. `firmware/tools/ecdh_points.mjs --check` re-derives
 both points and compares them with the firmware.
 
 After signing, `seed` and `sk` are wiped from RAM.
+
+## SE050 session
+
+`x` above crosses the I2C bus, so the firmware talks to the SE050 only in an
+encrypted **ECKey session** (NXP AN12413; the nano package's
+`WITH_ECKEY_SESSION`):
+
+1. `PROVISION`, in a plain session, generates a P-256 host key on the ESP32,
+   writes its public half to the SE050 as authentication object
+   `0x53544C02`, and stores the private half in NVS (namespace `stl`). Only a
+   public key crosses the bus.
+2. Every session after that: the ESP32 signs a fresh ephemeral key with the
+   host key; the session keys come from ECDH between that ephemeral key and
+   the SE050's own key agreement key (`0x7FFF0201`). Each APDU is then
+   AES-encrypted and CMACed both ways. Someone listening on the bus sees
+   neither the keys nor `x`.
+3. With a host key in NVS, a session that fails to come up is an error, not a
+   fall back to a plain one. In a plain session the firmware refuses `PUBKEY`
+   and `SIGN`.
+
+If setting up the session fails right after step 1, `PROVISION` deletes the
+auth object and the NVS key again. A wallet key created before this existed
+is kept and used from then on only inside the encrypted session.
+
+The host key is as safe as the ESP32 flash: with flash encryption off, whoever
+can read the flash can open a session too. The ECKey session protects the
+bus; it does not bind the wallet key to the session (that needs a wallet key
+created with a session policy).
 
 ## Known-answer test
 
