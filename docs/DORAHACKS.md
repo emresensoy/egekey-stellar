@@ -20,6 +20,7 @@ Solo: Emre Şensoy, embedded systems engineer, founder of Ege Robotics. Firmware
 
 - GitHub Repo: https://github.com/emresensoy/egekey-stellar
 - Website: https://eserchain.org/egekey/
+- Video: https://youtu.be/N8qphnr7f3s
 - LinkedIn: https://linkedin.com/in/egerobotics
 
 ## Description

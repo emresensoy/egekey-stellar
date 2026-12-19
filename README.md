@@ -14,6 +14,8 @@ authorized only when both signatures check out.
 
 **Try it in the browser (testnet, no hardware needed): <https://eserchain.org/egekey/>**
 
+**Demo video (2 min): <https://youtu.be/N8qphnr7f3s>**
+
 ## Why
 
 On Stellar, a classic account is one Ed25519 key, and its public key is on
@@ -31,7 +33,7 @@ alone does not lose the funds. EgeKey does exactly that, in hardware:
 | Quantum computer forges ECDSA | ML-DSA-44 |
 | Flaw in ML-DSA, or in its implementation | ECDSA key inside the SE050 |
 | Stolen laptop or host malware | The keys never leave the device, and every signature needs a button press |
-| Copy of the ESP32 flash | Contains no key: the ML-DSA seed is derived with ECDH from the key inside the SE050 |
+| Copy of the ESP32 flash | Contains no wallet key: the ML-DSA seed is derived with ECDH from the key inside the SE050 |
 
 **Who it is for:** people and teams who hold value on Stellar for years, such
 as treasuries, RWA issuers, DAOs and long-term holders. For them,
@@ -251,7 +253,7 @@ transfer [f67b4c78…](https://stellar.expert/explorer/testnet/tx/f67b4c78850375
   encryption off, someone who can read the flash can open a session
   themselves. The SE050 platform SCP03 keys are not rotated.
 - **ESP32-S3 flash encryption and secure boot are off** in this build. The
-  flash holds no keys, but someone with physical access could replace the
+  flash holds no wallet key, but someone with physical access could replace the
   firmware.
 - **Hedged ML-DSA signing** uses the ESP32-S3 hardware RNG. The ECDSA nonce is
   generated inside the SE050.
