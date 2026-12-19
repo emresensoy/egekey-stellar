@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- EgeKey: a key inside a shield; the lattice in the key's bow stands for ML-DSA. -->
+  <rect width="512" height="512" rx="96" fill="#0d1117"/>
+  <path d="M256 60 L420 118 V250 C420 350 350 420 256 456 C162 420 92 350 92 250 V118 Z"
+        fill="#10283a" stroke="#00bfff" stroke-width="20" stroke-linejoin="round"/>
+  <circle cx="256" cy="205" r="66" fill="none" stroke="#00bfff" stroke-width="20"/>
+  <g fill="#ffffff">
+    <circle cx="226" cy="175" r="8"/><circle cx="256" cy="175" r="8"/><circle cx="286" cy="175" r="8"/>
+    <circle cx="226" cy="205" r="8"/><circle cx="256" cy="205" r="8"/><circle cx="286" cy="205" r="8"/>
+    <circle cx="226" cy="235" r="8"/><circle cx="256" cy="235" r="8"/><circle cx="286" cy="235" r="8"/>
+  </g>
+  <g fill="#00bfff">
+    <rect x="246" y="270" width="20" height="120" rx="4"/>
+    <rect x="262" y="334" width="40" height="18" rx="4"/>
+    <rect x="262" y="366" width="28" height="18" rx="4"/>
+  </g>
+</svg>
