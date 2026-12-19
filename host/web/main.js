@@ -187,7 +187,15 @@ function signerForPage() {
         lcd.result('rejected', false);
         throw new Error('rejected on the simulator');
       }
-      const sig = await signer.sign(preimage, opts);
+      let sig;
+      try {
+        sig = await signer.sign(preimage, opts);
+      } catch (err) {
+        // Mirror what the device shows: rejected, timed out, or another failure.
+        const msg = err.message ?? '';
+        lcd.result(/reject/.test(msg) ? 'rejected' : /timeout|did not answer/.test(msg) ? 'timed out' : 'failed', false);
+        throw err;
+      }
       lcd.result('signed', true);
       log(`signed: ML-DSA-44 ${sig.mlDsa44.length} B + ${sig.curve} ${sig.ecdsa.length} B`);
       return sig;
@@ -244,6 +252,8 @@ async function send(event) {
   const amount = $('amount').value.trim();
   const screen = await screenReady;
   log(`send ${escapeHtml(amount)} XLM to ${escapeHtml(to)}: building and simulating…`);
+  // The account may come from another session of this page; the fee payer may be new or reset by testnet.
+  await stellar.ensureFunded(feePayer().publicKey());
   const res = await stellar.sendXlm(feePayer(), signerForPage(), account().contractId, to, amount, {
     onPreimage: (preimage, payload) => {
       lcd.show('SIGN', screen(preimage).lines, { keys: true });
