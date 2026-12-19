@@ -140,7 +140,7 @@ const char *se_status_str(se_status_t st)
     case SE_ERR_BAD_RESPONSE:
         return "se050 bad response";
     case SE_ERR_AUTH_ORPHANED:
-        return "se050 auth object 0x53544C02 exists but this device has no host key";
+        return "se050 auth object 0x53544C02 has no host key and could not be deleted";
     case SE_ERR_STORAGE:
         return "host key storage";
     }
@@ -208,10 +208,15 @@ bool se_is_provisioned(void)
 
 /* In a plain session: create the host key and the auth object, then reopen
  * as an ECKey session. The auth object holds only a public key, so writing it
- * in the clear gives nothing away. */
+ * in the clear gives nothing away.
+ *
+ * A plain session with the auth object already present means this ESP32 lost
+ * its host key (flash erased or replaced). Nobody can open a session with that
+ * object any more, so it is deleted and made again; the user has pressed the
+ * button for PROVISION. The wallet key is not touched. */
 static se_status_t provision_auth(void)
 {
-    if (exists(OBJ_AUTH_KEY)) {
+    if (exists(OBJ_AUTH_KEY) && (Se05x_API_DeleteSecureObject(&s_session, OBJ_AUTH_KEY) != SM_OK || exists(OBJ_AUTH_KEY))) {
         return SE_ERR_AUTH_ORPHANED;
     }
     host_key_t key;

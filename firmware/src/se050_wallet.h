@@ -26,7 +26,7 @@ typedef enum {
     SE_ERR_NOT_PROVISIONED,  /* key missing */
     SE_ERR_ALREADY_PROVISIONED,
     SE_ERR_BAD_RESPONSE,     /* unexpected data from the SE050 */
-    SE_ERR_AUTH_ORPHANED,    /* the SE050 has our auth object but this ESP32 lost its key */
+    SE_ERR_AUTH_ORPHANED,    /* this ESP32 lost its host key and the SE050 kept the auth object */
     SE_ERR_STORAGE,          /* NVS or host key generation failed */
 } se_status_t;
 

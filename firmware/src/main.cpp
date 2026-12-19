@@ -27,7 +27,7 @@
 // ML-DSA-44 signing needs more stack than the default 8 KB loop task.
 SET_LOOP_TASK_STACK_SIZE(64 * 1024);
 
-static const char FW_VERSION[] = "0.7.0";
+static const char FW_VERSION[] = "0.7.1";
 static const uint8_t ML_DSA_CONTEXT[] = "egekey/stellar/v1";
 static const size_t ML_DSA_CONTEXT_LEN = sizeof(ML_DSA_CONTEXT) - 1;
 

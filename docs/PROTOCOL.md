@@ -119,6 +119,12 @@ If setting up the session fails right after step 1, `PROVISION` deletes the
 auth object and the NVS key again. A wallet key created before this existed
 is kept and used from then on only inside the encrypted session.
 
+If the ESP32 loses its host key (flash erased or replaced), the auth object
+left in the SE050 is useless: the firmware falls back to a plain session and
+refuses `PUBKEY` and `SIGN`. `PROVISION` (with the button press) then deletes
+that auth object and makes a new host key and auth object. The wallet key
+stays, so the Stellar account does not change.
+
 The host key is as safe as the ESP32 flash: with flash encryption off, whoever
 can read the flash can open a session too. The ECKey session protects the
 bus; it does not bind the wallet key to the session (that needs a wallet key
